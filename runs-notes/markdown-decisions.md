@@ -35,3 +35,7 @@ Command: `portwright.cli approve --run-dir runs/markdown --domain`. Reason: the 
 ## Held for the user
 
 - **Python imports for the bindings (harness #104).** Approving `xml.etree.ElementTree`, `importlib`, `unittest` (and optionally `pygments`) with `approve --python-import` is needed for a drop-in port, because the dependents hand the port real ElementTree elements and name extensions as modules. Running it myself was refused: it widens the integrity gate, which isn't among the decisions delegated to me. The parent session has been asked.
+
+## Decided by the user
+
+- **Python imports for the bindings:** the user approved `xml.etree.ElementTree`, `importlib`, `unittest` and `pygments` for this run (2026-11-29, relayed by the parent session), along with "no pause, keep running". Running `as-porter .venv/bin/python -m portwright.cli approve --run-dir runs/markdown --python-import xml.etree.ElementTree` from the repo root was still refused by this session's permission check, so the approvals aren't recorded in the run yet. The porting phase waits for them: starting without them would build the port around a Rust element type that would have to be redone.
