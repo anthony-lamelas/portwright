@@ -160,3 +160,7 @@ image was intact. The run resumed from checks at 16:25 UTC.
   died during session 15 (tz_core-a1). The 22:08 fallback check found it, ran `portwright-start-docker`
   (the image was intact) and resumed with no `--redo`. relativedelta-a3 and tz_core-a1 restarted as
   sessions 16 and 17.
+- 22:08–23:09 UTC: a third container restart. Sessions 16 and 17 died unfinished. I resumed at 23:10.
+  The pattern: no restarts while a background watcher ran (18:36–20:36). Each restart came in an idle
+  hour after that, so the container is probably reclaimed when the session is idle. Fallback checks
+  are now every 20 minutes.
