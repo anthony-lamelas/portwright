@@ -1,0 +1,61 @@
+# Pygments run: decisions
+
+Upstream: [pygments](https://github.com/pygments/pygments) 2.21.0, commit `a43b45dcf081b6010c6ab4428f149f7f6d2499c4` (BSD-2-Clause). Run on branch `claude/port-pygments`.
+
+## Scope (decided 2026-11-29, before the run)
+
+**A full port is impractical.** Intake's manifest of the full package lists 1,254 public APIs, 1,009 of them in `pygments.lexers`, across 263 lexer modules. The upstream suite has 838 snippet golden files and 1,345 example files. The checks gate requires the checks to call every listed API and reach 80% branch coverage of the original. The planted-bug gate samples bugs from every module. None of that is reachable for 1,000 lexers in one run, and the usage limits are shared with three other ports running at the same time.
+
+**The subset.** The core machinery, plus the lexers and formatters the task named:
+
+- Core: `pygments` (`lex`, `format`, `highlight`), `lexer` (Lexer, RegexLexer, ExtendedRegexLexer, DelegatingLexer, `include`, `bygroups`, `using`, `this`, `default`, `words`, `inherit`, `combined`, `do_insertions`), `token`, `filter` and every built-in filter, `formatter`, `style` and all 47 built-in styles (plain data, and rich asks for styles by name), `util`, `regexopt`, `unistring`, `console`, `modeline`, `plugin`.
+- Lexers (25 classes in 11 modules): Python (Python, Python 2, console, tracebacks), JSON, JSON-LD, YAML, JavaScript, HTML, CSS, Bash and Bash sessions, C, SQL, Markdown, diff, and `special.py` (Text, Output, RawToken), which lookups fall back on.
+- Formatters: HTML, terminal, terminal256 and true-colour, and `other.py` (Null, RawToken, Testcase).
+
+Left out: every other lexer and formatter, `cmdline` (`pygmentize`), `sphinxext`, `scanner` (only out-of-scope lexers use it), and `load_lexer_from_file` and `load_formatter_from_file`. Those two `exec()` a Python file, which a compiled port can't do: the comparison worker refuses any Python source the port compiles.
+
+That gives **254 public APIs** and **608 upstream tests** (Python tests plus snippet and example-file golden tests). All 608 pass on the original.
+
+**How the harness expresses it: the reference is the subset, so the harness is unchanged.** I first planned a harness option to filter the API list. Following it through showed that every gate would need its own filter: the manifest, the public-names surface check, the upstream tests, branch coverage (which counts every file under the package, so unimported lexers would read as 0%), and planted bugs (sampled from every file). A filter also can't fix the registry. In real Pygments, `get_lexer_by_name('rust')` returns a lexer the port doesn't have, and `guess_lexer` scores the text with every lexer's `analyse_text`. The checks would have had to avoid every such input by hand, and fuzzing, hardening and the fix review would keep tripping over them.
+
+So `tools/subset/pygments.py` turns the 2.21.0 clone into "Pygments 2.21.0 with only these lexers and formatters installed", committed on a local branch, `portwright-subset` (commit `06e950b5dcc92c64f5dd1affd88b7783c572f138`, reproducible: the script fixes the commit date). It only deletes:
+
+- whole files;
+- classes not in scope, inside the kept lexer modules;
+- top-level imports and helpers that only the deleted classes used;
+- registry entries (`lexers/_mapping.py`, `formatters/_mapping.py`) for deleted classes;
+- test files and golden-file folders for deleted lexers.
+
+Every remaining line is upstream's text, except rewritten `__all__` lists and import lines that lose names.
+
+The tests needed 8 one-line edits, all listed in the script's `TEST_EDITS`. Imports of removed code go. `test_terminal_formatter`'s three-line SQL demo uses `SqlLexer` instead of the removed `PlPgsqlLexer`. Its "other formatters don't crash" test loses the LaTeX line. 24 test functions about removed lexers are dropped (`DROPPED_TEST_FUNCTIONS`), along with `test_sql.py` (T-SQL and MySQL only) and `contrast/test_contrasts.py` (needs the `wcag_contrast_ratio` package).
+
+Lookups and guessing now mean the same thing on both sides for every input. The trade-off: the report's "original" is a local commit, not upstream's, which `--reference-note` says. For a user, the drop-in behaves like Pygments with only these lexers installed, and that is what the comparison checks.
+
+Rejected:
+- A full port: see above.
+- A harness API filter alone: it can't make lookups and guessing comparable, and coverage, planted bugs, surface and tests would each need their own filter.
+- Keeping full upstream modules such as `javascript.py` (12 lexers) or `markup.py` (14): that roughly doubles the token tables to port, for lexers the task didn't ask for.
+
+**Vendored crates:** `pc_re` (CPython's `re`, from pycompat), because every lexer is a table of Python regular expressions.
+
+## Dependents (the drop_in gate)
+
+`tools/dependents/pygments.json` lists:
+
+- **rich 15.0.0**: its whole suite. `Syntax` and tracebacks use `get_lexer_by_name`, `guess_lexer_for_filename`, `get_style_by_name`, `Style.style_for_token` and the token types.
+- **pytest 9.2.0**: `testing/io/test_terminalwriter.py` and `testing/test_terminal.py`. pytest highlights code and diffs with `PythonLexer`, `DiffLexer` and `TerminalFormatter`.
+
+Both run in seconds and need no services.
+
+To find tests that only fail because of the subset, I ran each suite with real Pygments 2.21.0 and with the trimmed reference installed (a stand-in for a perfect port):
+
+- **pytest:** 281 passed and 10 skipped both ways.
+- **rich:** 948 passed with real Pygments, with 8 failures that predate this run (rich 15's expected output is for an older Pygments; the report lists them as failing on the original, not flagged). With the subset, 2 more fail: `test_from_path_lexer_override` (Rust lexer) and `test_syntax_guess_lexer` (ERB and Django template lexers). Those two are deselected in the config, with the reason in its `deselected_because` field.
+
+## Decided by the agent
+
+(Each entry: the command run, the reason, and the alternative rejected.)
+
+- **Toolchain base images from mirror.gcr.io.** Docker Hub returned 429 for every base-image lookup, through retries. Command: `docker pull mirror.gcr.io/library/python:<tag>` for 3.11.18, 3.12.14 and 3.13.18-bookworm, each tagged as `python:<tag>`, then the README's build with `--pull=false`. The mirror is Google's copy of the same official images. Rejected: waiting out Docker Hub's limit, which other sessions keep hitting.
+- **`--max-agents 2`.** About 30 independent lexer and formatter modules can be ported in parallel, so this roughly halves wall time for about the same total usage. Rejected: the default of one agent at a time (slower), and more than two (heavier bursts on the usage limits the other three runs share).

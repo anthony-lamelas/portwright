@@ -1,0 +1,5 @@
+# Exact versions for pytest 9.2.0's tests, without pygments (the original or the port is installed separately).
+# Regenerate with: python tools/dependents/run.py --lib pygments --lock
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
