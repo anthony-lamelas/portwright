@@ -215,3 +215,39 @@ def test_tests_inside_the_package_stay_out_of_its_copy_and_import_it_absolutely(
     assert absolutize_package_imports(package / "tests", ["lib", "tests"]) == ["testlib.py"]
     text = (package / "tests" / "testlib.py").read_text()
     assert "from lib import core" in text and "from . import helpers" in text
+
+
+def test_extract_api_skips_windows_only_modules(tmp_path):
+    """dateutil's tz/win.py imports winreg, so on the Linux gates none of it can be called."""
+    from portwright.manifest import extract_api
+
+    (tmp_path / "__init__.py").write_text("")
+    (tmp_path / "win.py").write_text("import ctypes\nimport winreg\n\ndef tzres():\n    pass\n")
+    (tmp_path / "unix.py").write_text("try:\n    import winreg\nexcept ImportError:\n    winreg = None\n\ndef zone():\n    pass\n")
+    api = extract_api(tmp_path)
+    assert "unix.zone" in api
+    assert not any(name.startswith("win.") for name in api), api
+
+
+def test_extract_api_follows_a_package_that_rebinds_a_submodule_name(tmp_path):
+    """dateutil.parser does `from .isoparser import isoparse, isoparser`, hiding the module.
+
+    Callers reach the class as parser.isoparser and its methods under it;
+    parser.isoparser.isoparser resolves to nothing.
+    """
+    from portwright.manifest import extract_api
+
+    (tmp_path / "__init__.py").write_text("")
+    parser = tmp_path / "parser"
+    parser.mkdir()
+    (parser / "__init__.py").write_text("from .isoparser import isoparse, isoparser\nfrom .other import helper as other\n")
+    (parser / "isoparser.py").write_text(
+        "class isoparser:\n    def isoparse(self, s):\n        pass\n    def parse_isodate(self, s):\n        pass\n\n"
+        "def stray():\n    pass\n\nisoparse = isoparser().isoparse\n"
+    )
+    (parser / "other.py").write_text("def helper():\n    pass\n")
+    api = set(extract_api(tmp_path))
+    assert {"parser.isoparser", "parser.isoparser.isoparse", "parser.isoparser.parse_isodate"} <= api, api
+    assert not any(name.startswith("parser.isoparser.isoparser") for name in api), api
+    assert "parser.isoparser.stray" not in api
+    assert not any(name.startswith("parser.other.") for name in api), api
