@@ -110,3 +110,23 @@ listed at the end.
 Note: the container restarted around 16:24 UTC and dockerd stopped with it. The first resume
 failed with "toolchain image isn't built". I restarted dockerd with `portwright-start-docker`; the
 image was intact. The run resumed from checks at 16:25 UTC.
+
+## Harness bugs fixed
+
+### H1. The API manifest listed names no caller can reach (18:30 UTC)
+- Symptom: after checks round 1 (session 2, ~$6.03), `self_comparison` failed with 16 APIs
+  "rarely returning normally". Every call to them raised AttributeError. The test writer had already
+  noted in the checks that these names don't resolve in the original, so further checks rounds
+  couldn't fix it. Rounds 2 and 3 would have cost about $12 and then stopped the run.
+- Cause, in `extract_api` (portwright/manifest.py):
+  - `tz/win.py` imports `winreg` at its top level and can't be imported on Linux.
+  - `dateutil.parser` binds `isoparser` to the class, which hides the submodule, so
+    `parser.isoparser.isoparser.*` resolves to nothing.
+- Fix: dc6c567 skips modules that unconditionally import a Windows-only stdlib module, and lists
+  a rebound submodule's names under the binding. bd2851d fixes set-order nondeterminism in that
+  rewrite. Tests are in `tests/test_intake.py`.
+- Effect: the manifest went from 127 names to 114. Removed: 11 `tz.win.*` and 5
+  `parser.isoparser.isoparser*`. Added: `parser.isoparser.parse_isodate`/`parse_isotime`/`parse_tzstr`.
+  `tz.tzwin`/`tz.tzwinlocal` (None on Linux) stay.
+- Rerun: stopped the run during round-1 judging and reran with `--redo intake` (18:35 UTC). The
+  existing checks are kept, and the domain-review acceptance holds.
