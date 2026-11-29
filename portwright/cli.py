@@ -69,6 +69,8 @@ def _load_or_create_config(options) -> Config:
         config.domain_review = True
     if options.model:
         config.model = options.model
+    if getattr(options, "ask_a_person", False):  # can be turned on for a run already started
+        config.arbitrations = 0
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(dataclasses.asdict(config), indent=1, default=str))
     return config
@@ -177,7 +179,9 @@ def command_approve(options) -> int:
         # a person may find an approval broader than they meant and take it back.
         if options.value not in store.read().get(key, []):
             sys.exit(f"{options.value!r} isn't approved")
-        store.update(lambda data: data.update({key: [v for v in data[key] if v != options.value]}))
+        tag = f"crate {options.value}" if options.crate else options.value  # as the arbiter recorded it (#102)
+        store.update(lambda data: data.update({key: [v for v in data[key] if v != options.value],
+                                               "arbiter_approved": [v for v in data.get("arbiter_approved", []) if v != tag]}))
         print(f"Withdrew {options.value}. Run again with --redo final_review, so a fix round meets "
               "any difference it was hiding and the report is written again.")
         return 0
@@ -271,6 +275,9 @@ def main(argv=None) -> int:
                           "of the port, as the drop_in gate (their tests run on the host, unsandboxed)")
     run.add_argument("--also-python", action="append", metavar="VERSION",
                      help="at the end, also compare on this Python version, such as 3.13 (repeatable; the image has 3.11 and 3.13)")
+    run.add_argument("--ask-a-person", action="store_true",
+                     help="stop for a person where the arbiter would otherwise decide (the domain review, "
+                          "frozen files, crates, differences when fix rounds run out)")
     run.add_argument("--max-agents", type=int)
     run.add_argument("--model")
     run.add_argument("--wait", action="store_true", help="wait out usage limits instead of pausing")
