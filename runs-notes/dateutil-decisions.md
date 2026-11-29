@@ -113,7 +113,7 @@ image was intact. The run resumed from checks at 16:25 UTC.
 
 ## Harness bugs fixed
 
-### H1. The API manifest listed names no caller can reach (18:30 UTC)
+### H1 (#112). The API manifest listed names no caller can reach (18:30 UTC)
 - Symptom: after checks round 1 (session 2, ~$6.03), `self_comparison` failed with 16 APIs
   "rarely returning normally". Every call to them raised AttributeError. The test writer had already
   noted in the checks that these names don't resolve in the original, so further checks rounds
