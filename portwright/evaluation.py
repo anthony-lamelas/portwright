@@ -75,6 +75,11 @@ def signature_api(signature: str) -> str:
     return signature.split(" ", 1)[0]
 
 
+def is_approved(signature: str, entry: dict, approved: set) -> bool:
+    """Approved by its own signature, or by the broad one older approvals used (open item AC)."""
+    return signature in approved or entry.get("broad") in approved
+
+
 def differential_for(project: Project, site: str, *, apis=None, seed=0, max_examples=150, timeout=10.0) -> GateResult:
     """Compare with the original, counting only differences in ``apis`` while work is partial."""
     candidate = {**project.reference, "path": site}
@@ -86,12 +91,15 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
     wanted = None if apis is None else set(apis)
     blocking = {
         signature: entry for signature, entry in run.divergences.items()
-        if signature not in approved and (wanted is None or signature_api(signature) in wanted)
+        if not is_approved(signature, entry, approved) and (wanted is None or signature_api(signature) in wanted)
     }
     details = {
         "divergences": blocking,
         "all_divergences": len(run.divergences),
-        "approved_seen": sorted(set(run.divergences) & approved),
+        "approved_seen": sorted(signature for signature, entry in run.divergences.items() if is_approved(signature, entry, approved)),
+        # Older approvals name no argument kinds, so they cover more than one kind of call.
+        "broad_approvals": sorted({entry["broad"] for signature, entry in run.divergences.items()
+                                   if signature not in approved and entry.get("broad") in approved}),
         "calls": sum(counts["calls"] for counts in run.stats.values()),
         "stats": run.stats,
         "not_compared": sum(counts.get("not_compared", 0) for counts in run.stats.values()),
@@ -101,7 +109,7 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
         return GateResult("differential", False, f"checks did not run (pytest exit {run.exit_status})", details)
     unexplained = []
     # Approved differences don't fail a check, so they can't explain a failure.
-    unapproved = set(run.divergences) - approved
+    unapproved = {signature for signature, entry in run.divergences.items() if not is_approved(signature, entry, approved)}
     if run.exit_status == PYTEST_EXIT_TESTS_FAILED and not unapproved:
         unexplained = run.failures
     elif wanted is None and run.failures and not blocking:

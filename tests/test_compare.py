@@ -259,14 +259,31 @@ def test_expression_probes_get_their_own_signature(compare):
     with pytest.raises(Divergence):
         session.same("check", [probe])
     signatures = set(session.divergences)
-    assert "Error outcome.value.v.message" in signatures
-    assert "Error <callable(len)> outcome.value.v.message" in signatures
-    assert "check <callable(len)> outcome.value.t" in signatures  # a list, then a bool
+    assert "Error (str) outcome.value.v.message" in signatures
+    assert "Error <callable(len)> (python) outcome.value.v.message" in signatures
+    assert "check <callable(len)> (list) outcome.value.t" in signatures  # a list, then a bool
     # Approving the plain difference leaves the probe's difference standing.
-    session.approved = frozenset({"Error outcome.value.v.message"})
+    session.approved = frozenset({"Error (str) outcome.value.v.message"})
     session.same("Error", "text")
     with pytest.raises(Divergence):
         session.same("Error", probe)
+
+
+def test_an_approval_covers_only_calls_with_the_same_argument_kinds(compare):
+    """pytimeparse's approval for non-str input text also hid a bytes difference (open item AC)."""
+    session = compare(
+        "def f(value):\n    raise TypeError(f'bad {type(value).__name__}')",
+        "def f(value):\n    raise TypeError('bad input')",
+    )
+    session.approved = frozenset({"f (int) outcome.args.v[0].v"})
+    session.same("f", 1)
+    with pytest.raises(Divergence):
+        session.same("f", b"x")
+    entry = session.divergences["f (bytes) outcome.args.v[0].v"]
+    assert entry["broad"] == "f outcome.args.v[0].v"
+    # Approvals made before signatures named argument kinds still work, as broadly as before.
+    session.approved = frozenset({"f outcome.args.v[0].v"})
+    session.same("f", b"x")
 
 
 def test_long_expressions_keep_distinct_signatures():

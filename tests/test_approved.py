@@ -20,7 +20,7 @@ def f(x):
 def g(x):
     return x
 '''
-APPROVED = "f outcome.stdout"
+APPROVED = "f (int) outcome.stdout"
 
 
 def library(folder, text):

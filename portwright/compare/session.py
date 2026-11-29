@@ -259,6 +259,25 @@ def _expressions(values) -> list[str]:
     return found
 
 
+def argument_profile(args, kwargs) -> str:
+    """The kinds of a call's arguments, as its difference signature shows them.
+
+    An approval used to cover every difference at one place in an API's outcome
+    (open item AC): pytimeparse's approval for non-str input text also hid a
+    different message for bytes. Signatures now name the argument kinds, so an
+    approval covers only calls like the one a person looked at.
+    """
+    def kind(value):
+        if isinstance(value, Pair):
+            return "object"
+        try:
+            return wire.encode(value)["t"]
+        except (TypeError, ValueError, KeyError):
+            return type(value).__name__
+    parts = [kind(item) for item in args] + [f"{key}={kind(item)}" for key, item in kwargs.items()]
+    return f" ({', '.join(parts)})" if parts else ""
+
+
 def probe_label(sources: list[str]) -> str:
     """How a call's Python expressions appear in its difference signature.
 
@@ -474,8 +493,11 @@ class Session:
         shown_args = ", ".join([*map(ascii, args), *(f"{k}={v!a}" for k, v in kwargs.items())])
         # Calls with Python expressions get their own signature, so approving one
         # never approves the API's other differences, or the other way round.
-        signature = f"{api}{probe_label(_expressions([*args, *kwargs.values()]))} {where}"
+        label = probe_label(_expressions([*args, *kwargs.values()]))
+        broad = f"{api}{label} {where}"
+        signature = f"{api}{label}{argument_profile(args, kwargs)} {where}"
         entry = self.divergences.setdefault(signature, {"count": 0})
+        entry["broad"] = broad
         entry["count"] += 1
         message = (
             f"{api}({shown_args}) differs at {where}\n"
@@ -491,7 +513,7 @@ class Session:
             }
         except TypeError:
             entry.pop("input", None)  # calls on stored objects can't be replayed alone
-        if signature in self.approved and not where.startswith("refused"):
+        if (signature in self.approved or broad in self.approved) and not where.startswith("refused"):
             return
         raise Divergence(message)
 
