@@ -193,3 +193,19 @@ def test_an_object_that_copies_the_originals_name_still_differs_by_its_bases():
     from portwright.compare.session import strip_handles
 
     assert find_difference(strip_handles(left), strip_handles(right))
+
+
+def test_a_module_compares_by_name_not_by_the_file_it_was_loaded_from():
+    """dateutil's checks fetch submodules. The original's repr names its checkout path and a
+    compiled port's submodule has no file, so every porter was rejected on the repr (#113)."""
+    import types
+
+    from portwright.compare.session import find_difference, strip_handles
+
+    loaded = types.ModuleType("lib.easter")
+    loaded.__file__ = "/work/upstream/src/lib/easter.py"
+    built = types.ModuleType("lib.easter")
+    other = types.ModuleType("lib.parser")
+    canon = lambda value: strip_handles(worker.canon(value, worker.Handles()))  # noqa: E731
+    assert not find_difference(canon(loaded), canon(built))
+    assert find_difference(canon(loaded), canon(other))
