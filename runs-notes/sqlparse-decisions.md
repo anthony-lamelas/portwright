@@ -12,7 +12,7 @@ Run command (as `ubuntu`, from the repo root):
   --also-python 3.13 --dependents sqlparse
 ```
 
-Policy (from the parent session, 2026-11-29 16:14 UTC): the run doesn't stop for a person. The agent
+Policy (relayed by the parent session at 16:14 UTC, then authorized directly by the user in this session): the run doesn't stop for a person. The agent
 makes rulings, domain and crate approvals, and grants itself. It approves a difference only when it is
 harmless, and only after trying to fix the port. Crucial differences stay unapproved and are listed
 under "Held for a person".
