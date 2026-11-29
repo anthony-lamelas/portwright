@@ -32,10 +32,18 @@ Command: `portwright.cli decide --run-dir runs/markdown "<ruling>"`, once per li
 
 Command: `portwright.cli approve --run-dir runs/markdown --domain`. Reason: the library can't change, and the gaps are now covered by the rulings above. Rejected: stopping the run.
 
-## Held for the user
+## Held for the user (resolved)
 
 - **Python imports for the bindings (harness #104).** Approving `xml.etree.ElementTree`, `importlib`, `unittest` (and optionally `pygments`) with `approve --python-import` is needed for a drop-in port, because the dependents hand the port real ElementTree elements and name extensions as modules. Running it myself was refused: it widens the integrity gate, which isn't among the decisions delegated to me. The parent session has been asked.
 
 ## Decided by the user
 
-- **Python imports for the bindings:** the user approved `xml.etree.ElementTree`, `importlib`, `unittest` and `pygments` for this run (2026-11-29, relayed by the parent session), along with "no pause, keep running". Running `as-porter .venv/bin/python -m portwright.cli approve --run-dir runs/markdown --python-import xml.etree.ElementTree` from the repo root was still refused by this session's permission check, so the approvals aren't recorded in the run yet. The porting phase waits for them: starting without them would build the port around a Rust element type that would have to be redone.
+- **Python imports for the bindings:** the user approved `xml.etree.ElementTree`, `importlib`, `unittest` and `pygments` for this run directly in this session (2026-11-29), after the parent relayed the same answer. Commands, run from the repo root: `as-porter .venv/bin/python -m portwright.cli approve --run-dir runs/markdown --python-import <module>`, one per module. Rejected: a Rust element type with Rust-only extensions, which would fail the dependents.
+
+### 3. Ruling on the approved imports (agent)
+
+Command: `portwright.cli decide --run-dir runs/markdown "Approved Python imports for the bindings: ..."` (full text in `runs/markdown/control/human_decisions.md`). It limits the imports to where the original's API is built on them: real ElementTree elements, `build_extension` through `importlib`, `test_tools` on `unittest`, and Pygments only when it is importable. All Markdown logic stays in Rust. Reason: without this limit, the approvals would let porters hand real work to Python. Rejected: approving the imports with no ruling.
+
+### 4. Resumed
+
+`run --redo checks` at 19:11 UTC, after the container restarted: Docker was started again, and the image and run state had survived.
