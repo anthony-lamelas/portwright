@@ -245,8 +245,9 @@ def build_python_package(
     *,
     target_dir: str | Path | None = None,
     timeout: float = 1800.0,
+    python: str = "python3.12",
 ) -> subprocess.CompletedProcess:
-    """Build a crate's Python wheel, then unpack it into ``install_dir``."""
+    """Build a crate's Python wheel for ``python``, then unpack it into ``install_dir``."""
     install_dir = Path(install_dir).resolve()
     wheels = host_target_dir(workspace, target_dir) / "porter-wheels"
     wheels.mkdir(parents=True, exist_ok=True)
@@ -256,7 +257,7 @@ def build_python_package(
     built = run_in_toolchain(
         [
             "maturin", "build", "--release", "--compatibility", "linux",
-            "-i", "python3.12", "-m", f"{crate}/Cargo.toml", "-o", out,
+            "-i", python, "-m", f"{crate}/Cargo.toml", "-o", out,
         ],
         workspace,
         target_dir=target_dir,

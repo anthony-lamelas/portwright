@@ -120,6 +120,10 @@ class Config:
     # tools/dependents/<name>.json: real projects' tests, run against a drop-in wheel of
     # the finished port as the drop_in gate. Their tests run on the host, unsandboxed.
     dependents: str = ""
+    # Other Python versions to compare on at the end, such as ["3.13"]: the port is built
+    # for each, and the original runs on the same version. Agents work on one version,
+    # so differences here go to the report for a person, not to a debugger.
+    also_python: list = field(default_factory=list)
 
 
 DEFAULT_RULINGS = Path(__file__).with_name("default_rulings.md")
@@ -480,6 +484,23 @@ class Porter:
                          "to add the public names the surface comparison reports missing.\n")
         self._log(f"  granted {', '.join(sorted(names))}: the request only adds missing public names")
         return sorted(names)
+
+    def _other_python_gate(self, version: str) -> GateResult:
+        """The finished port against the original, both on another Python version."""
+        from portwright import isolation
+        from portwright.toolchain import build_python_package
+
+        name = f"differential_py{version}"
+        if not isolation.enabled() and shutil.which(f"python{version}") is None:
+            return GateResult(name, False, f"Python {version} isn't installed here", {})
+        site = self.paths.build / f"site-py{version}"
+        built = build_python_package(self.paths.port, f"crates/{self.py_crate}", site,
+                                     target_dir=self._target("main"), python=f"python{version}")
+        if built.returncode != 0:
+            return GateResult(name, False, f"the package didn't build for Python {version}", {"output": built.stderr[-3000:]})
+        gate = differential_for(self.project(), str(site), seed=self.config.seed + 11,
+                                max_examples=self.config.examples, python_version=version)
+        return GateResult(name, gate.passed, f"Python {version}: {gate.summary}", gate.details)
 
     def _drop_in_gate(self) -> GateResult:
         """Real dependents' own tests pass with the port installed as the original (#93)."""
@@ -1435,6 +1456,8 @@ class Porter:
             self._record(self._holdout_gate(), "holdout_tests")
             if self.config.dependents:
                 self._record(self._drop_in_gate())
+            for version in self.config.also_python:
+                self._record(self._other_python_gate(version))
             if state.get("fuzzed_commit") and state["fuzzed_commit"] != self.workspaces.head():
                 # Rust merged after hardening (review fixes, cleanup, performance) was never
                 # fuzzed, and could even stop the frozen targets building. The verdict

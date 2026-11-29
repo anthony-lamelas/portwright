@@ -80,13 +80,14 @@ def is_approved(signature: str, entry: dict, approved: set) -> bool:
     return signature in approved or entry.get("broad") in approved
 
 
-def differential_for(project: Project, site: str, *, apis=None, seed=0, max_examples=150, timeout=10.0) -> GateResult:
+def differential_for(project: Project, site: str, *, apis=None, seed=0, max_examples=150, timeout=10.0,
+                     python_version: str | None = None) -> GateResult:
     """Compare with the original, counting only differences in ``apis`` while work is partial."""
     candidate = {**project.reference, "path": site}
     approved = set(project.approved_differences)
     run = run_checks(
         project.checks, project.reference, candidate, seed=seed, max_examples=max_examples, timeout=timeout,
-        approved=sorted(approved),
+        approved=sorted(approved), python_version=python_version,
     )
     wanted = None if apis is None else set(apis)
     blocking = {

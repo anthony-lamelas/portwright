@@ -51,14 +51,15 @@ class PortHost:
     for everything; here there is nothing to load.
     """
 
-    def __init__(self, site: str | Path, module: str):
+    def __init__(self, site: str | Path, module: str, python: str = "python3"):
         self.site = Path(site).resolve()
         self.module = module
+        self.python = python
 
     def docker(self, name, sockets, memory, heartbeat_mount, heartbeat, timeout) -> list[str]:
         command = [
             "timeout", "-k", str(KILL_GRACE_SECONDS), str(int(timeout)),
-            "python3", "-I", "/portwright-compare/worker_host.py",
+            self.python, "-I", "/portwright-compare/worker_host.py",
             "--socket", PORT_SOCKET, "--module", self.module, "--path", str(self.site),
         ]
         env = []
@@ -85,8 +86,13 @@ def enabled() -> bool:
     return not in_sandbox() and os.environ.get("PORTWRIGHT_GATES_ON_HOST") != "1"
 
 
-def python(host_python: str) -> str:
-    """The interpreter a side runs with, where gate processes run."""
+def python(host_python: str, version: str | None = None) -> str:
+    """The interpreter a side runs with, where gate processes run.
+
+    ``version`` (such as "3.13") picks one of the image's extra Pythons instead.
+    """
+    if version:
+        return f"python{version}"
     return CONTAINER_PYTHON if enabled() else host_python
 
 

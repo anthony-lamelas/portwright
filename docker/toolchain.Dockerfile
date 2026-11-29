@@ -1,5 +1,9 @@
 # Everything needed to build, lint, and test a port. It stays in this image so
 # running the harness doesn't require installing Rust on the host.
+# Other Pythons a run can also compare on; see the end of this file.
+FROM python:3.11.18-bookworm AS python311
+FROM python:3.13.18-bookworm AS python313
+
 FROM python:3.12.14-bookworm
 
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
@@ -32,5 +36,17 @@ RUN HOME=/opt/claude bash -o pipefail -c 'mkdir -p $HOME && curl -fsSL https://c
     && ln -s /opt/claude/.local/bin/claude /usr/local/bin/claude \
     && chmod -R a+rX /opt/claude \
     && claude --version
+
+# Extra Pythons, so a run can also compare on other versions (run --also-python),
+# copied from the official images (their binaries find their libraries relative to
+# themselves). Each gets the tools the checks need, and is on the PATH as python3.X.
+COPY --from=python311 /usr/local/ /opt/python3.11/
+COPY --from=python313 /usr/local/ /opt/python3.13/
+RUN for v in 3.11 3.13; do \
+      ln -sf "/opt/python$v/bin/python$v" "/usr/local/bin/python$v" \
+      && "python$v" -m pip install --no-cache-dir -q --disable-pip-version-check \
+           "pytest>=8" "hypothesis>=6.100" "coverage>=7.5" "freezegun>=1.5" \
+      && "python$v" -c "import hypothesis, pytest"; \
+    done
 
 WORKDIR /work

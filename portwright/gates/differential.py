@@ -43,6 +43,7 @@ def run_checks(
     run_timeout: float = 1800.0,
     approved: list[str] | tuple = (),
     writable=(),
+    python_version: str | None = None,
 ) -> CheckRun:
     """Run the check files in a separate process and collect their results.
 
@@ -54,7 +55,7 @@ def run_checks(
     reference = {**reference, "path": str(Path(reference["path"]).resolve())}
     candidate = {**candidate, "path": str(Path(candidate["path"]).resolve())}
     for side in (reference, candidate):
-        side["python"] = isolation.python(side.get("python", sys.executable))
+        side["python"] = isolation.python(side.get("python", sys.executable), python_version)
     # A built port runs guarded, and contained in its own container (isolation.PortHost),
     # where the original, the checks and the run's files aren't. A pure-Python candidate,
     # such as a copy of the original with a planted bug, runs as before.
@@ -63,7 +64,7 @@ def run_checks(
     if is_built_port(candidate["path"]) and candidate["path"] != reference["path"]:
         candidate["guard"] = True
         if isolation.enabled():
-            port = isolation.PortHost(candidate["path"], candidate["module"])
+            port = isolation.PortHost(candidate["path"], candidate["module"], isolation.python("python3", python_version))
             candidate["connect"] = isolation.PORT_SOCKET
             read = [checks_dir, reference["path"]]
     with isolation.scratch("portwright-checks-") as scratch:
@@ -82,7 +83,7 @@ def run_checks(
             )
         )
         command = [
-            isolation.python(sys.executable), "-m", "pytest", str(checks_dir),
+            isolation.python(sys.executable, python_version), "-m", "pytest", str(checks_dir),
             "-p", "portwright.compare.pytest_plugin",
             "-p", "no:cacheprovider",
             "--rootdir", str(checks_dir),
