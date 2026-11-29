@@ -120,6 +120,12 @@ def build_markdown(paths, config, state: dict, tasks: dict, speed: dict, native:
 
     approved = state.get("approved_differences", [])
     parts.append("## Approved differences\n" + _list_or_none(approved))
+    if state.get("approved_imports"):
+        # The integrity gate proves less with these: the bindings may call into them (#104).
+        parts.append("## Python modules approved for the bindings\n"
+                     "The integrity gate lets the PyO3 layer import these, because the original's public API is built on them. "
+                     "Work done inside them is Python, not Rust.\n"
+                     + _list_or_none([f"`{name}`" for name in state["approved_imports"]]))
     # Rulings can accept a difference or unfreeze code without approving a signature, so
     # a report that printed only approved signatures would hide them (#67).
     rulings = paths.control / "human_decisions.md"

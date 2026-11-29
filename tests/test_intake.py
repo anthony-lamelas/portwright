@@ -86,6 +86,18 @@ def test_upstream_tests_can_import_helpers_next_to_them(tmp_path):
     assert outcome == {"tests.test_up::test_value": "passed"}
 
 
+def test_a_module_that_wont_collect_doesnt_stop_the_others(tmp_path):
+    """Python-Markdown's test_legacy.py turns warnings into errors at import, so a later
+    module fails to collect. pytest then interrupted the session and no test passed (#103)."""
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_a_broken.py").write_text("import no_such_module_anywhere\n")
+    (tests / "test_up.py").write_text("import toy\ndef test_value():\n    assert toy.f(2) == 2\n")
+    outcome = run_tests(tests, library(tmp_path / "ref"))
+    assert outcome["tests.test_up::test_value"] == "passed"
+    assert "failed" in outcome.values()
+
+
 def test_the_tests_folder_cant_shadow_the_library_under_test(tmp_path):
     tests = tmp_path / "tests"
     tests.mkdir()

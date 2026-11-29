@@ -305,7 +305,13 @@ def _include_targets(workspace: Path, path: Path, file: RustFile, problems: list
     return found
 
 
-def _import_problems(relative: Path, file: RustFile, module: str, strict: bool) -> list[str]:
+def _approved_import(imported: str, approved: set[str]) -> bool:
+    """Whether ``imported`` is a module a person approved for this run, or inside one."""
+    return any(imported == name or imported.startswith(name + ".") for name in approved)
+
+
+def _import_problems(relative: Path, file: RustFile, module: str, strict: bool,
+                     approved_imports: set[str] = frozenset()) -> list[str]:
     problems = []
     for match in _IMPORT_CALL.finditer(file.code):
         if re.search(r"\bfn\s*$", file.code[:match.start()]):
@@ -327,7 +333,7 @@ def _import_problems(relative: Path, file: RustFile, module: str, strict: bool) 
             continue
         if imported.split(".")[0] == module:
             problems.append(f"{relative}: imports the original library {imported}")
-        elif imported.split(".")[0] not in ALLOWED_PYTHON_IMPORTS:
+        elif imported.split(".")[0] not in ALLOWED_PYTHON_IMPORTS and not _approved_import(imported, approved_imports):
             problems.append(f"{relative}: imports Python module {imported}, which isn't allowed")
     for match in _INTERN.finditer(file.code):
         args, _ = call_args(file.code, file.code.index("(", match.start()))
@@ -337,7 +343,7 @@ def _import_problems(relative: Path, file: RustFile, module: str, strict: bool) 
     return problems
 
 
-def _python_layer_problems(relative: Path, file: RustFile) -> list[str]:
+def _python_layer_problems(relative: Path, file: RustFile, dynamic_names=_DYNAMIC_NAMES) -> list[str]:
     """Red-team holes in every crate that can reach PyO3, strict bindings or not."""
     problems = []
     for label, pattern in _PYTHON_LAYER_PATTERNS.items():
@@ -345,7 +351,7 @@ def _python_layer_problems(relative: Path, file: RustFile) -> list[str]:
             problems.append(f"{relative}:{file.line(match.start())}: {label}: {file.snippet(match.start())}")
     for match in _STRING.finditer(file.src):
         value = literal(match.group())
-        if value is not None and value.strip() in _DYNAMIC_NAMES:
+        if value is not None and value.strip() in dynamic_names:
             problems.append(f"{relative}:{file.line(match.start())}: names {value.strip()!r}, a way to run Python code: {file.snippet(match.start())}")
     return problems
 
@@ -364,6 +370,7 @@ def integrity_gate(
     core_crate: str,
     locked: dict[str, dict[str, dict[str, str]]] | None = None,
     approved_crates: set[str] | None = None,
+    approved_imports: set[str] | None = None,
     strict_bindings: bool = False,
     bindings_dir: str | None = None,
     strict_pyo3: bool = False,
@@ -375,6 +382,10 @@ def integrity_gate(
     raise exceptions: no Python imports and no calls into Python objects. Ports of
     Python's built-ins need this, or the bindings could hand the work back to CPython.
     ``bindings_dir`` is the PyO3 crate maturin builds; its pyproject.toml is checked.
+    ``approved_imports`` are Python modules a person approved for this run's bindings
+    (``approve --python-import``), for a library whose public API is built on them, as
+    Python-Markdown's is on ``xml.etree.ElementTree`` and on importing extensions by name
+    (#104). Approving ``importlib`` also stops the name counting as dynamic Python.
     With ``strict_pyo3`` (strict runs started since open item AB), the workspace must
     build against the harness's patched PyO3, and that patch is the one override allowed.
     """
@@ -382,6 +393,11 @@ def integrity_gate(
     root = workspace.resolve()
     problems: list[str] = []
     allowed_crates = APPROVED_CRATES | (approved_crates or set())
+    approved_imports = set(approved_imports or ())
+    dynamic_names = _DYNAMIC_NAMES - approved_imports
+    exec_patterns = dict(_EXEC_PATTERNS)
+    if "importlib" in approved_imports:
+        exec_patterns["uses dynamic Python"] = re.compile(r'"(?:exec|eval|compile|__import__|runpy)"')
 
     problems += _unreadable(workspace)
     if strict_pyo3:
@@ -489,12 +505,12 @@ def integrity_gate(
         relative = path.relative_to(root)
         file = files[path]
         if not (path.name == SUBMODULES_FILE and path.read_text(encoding="utf-8", errors="replace") == SUBMODULES_RS and not strict):
-            problems += _import_problems(relative, file, module, strict)  # the harness's own file may import sys (#64)
-        for label, pattern in _EXEC_PATTERNS.items():
+            problems += _import_problems(relative, file, module, strict, approved_imports)  # the harness's own file may import sys (#64)
+        for label, pattern in exec_patterns.items():
             if pattern.search(file.src):
                 problems.append(f"{relative}: {label}")
         if path in python_files:
-            problems += _python_layer_problems(relative, file)
+            problems += _python_layer_problems(relative, file, dynamic_names)
         if strict:
             for offset, reason in sorted(bindings_problems(file)):
                 problems.append(_strict_message(relative, file, offset, reason))

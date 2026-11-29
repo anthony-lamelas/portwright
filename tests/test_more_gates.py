@@ -1,5 +1,6 @@
 """Each gate must fail when it should, and pass on a good port."""
 
+import json
 import shutil
 import sys
 import textwrap
@@ -154,6 +155,38 @@ def test_integrity_rejects_unapproved_crates_unless_approved(tmp_path):
     manifest.write_text(manifest.read_text() + 'textkit-existing-port = "1"\n')
     assert "isn't approved" in str(check_integrity(port).details["problems"])
     assert check_integrity(port, approved_crates={"textkit-existing-port"}).passed
+
+
+def test_a_python_import_approved_for_the_run_is_allowed_and_nothing_wider(tmp_path):
+    """Python-Markdown's API is built on xml.etree.ElementTree and on importing extensions
+    by name, so a person can approve those imports for a run (#104)."""
+    port = make_port(tmp_path)
+    source = port / "crates/textkit-py/src/lib.rs"
+    source.write_text(source.read_text() + "\n" + "\n".join([
+        'fn a(py: Python<\'_>) { let _ = py.import("xml.etree.ElementTree"); }',
+        'fn b(py: Python<\'_>) { let _ = py.import("importlib"); }',
+    ]) + "\n")
+    problems = " ".join(check_integrity(port).details["problems"])
+    assert "imports Python module xml.etree.ElementTree" in problems
+    assert "importlib" in problems
+    assert check_integrity(port, approved_imports={"xml.etree.ElementTree", "importlib"}).passed
+    # An approval covers that module and its submodules, not its parent or siblings.
+    source.write_text(source.read_text() + 'fn c(py: Python<\'_>) { let _ = py.import("xml.dom"); }\n')
+    result = check_integrity(port, approved_imports={"xml.etree.ElementTree", "importlib"})
+    assert not result.passed
+    assert any("imports Python module xml.dom" in problem for problem in result.details["problems"])
+    # Approving importlib doesn't open the other ways to run code.
+    source.write_text(source.read_text() + 'fn d() { let _ = "__import__"; }\n')
+    assert "__import__" in str(check_integrity(port, approved_imports={"importlib"}).details["problems"])
+
+
+def test_a_person_can_approve_a_python_import(tmp_path):
+    from portwright.cli import main
+    control = tmp_path / "run" / "control"
+    control.mkdir(parents=True)
+    (control / "run.json").write_text("{}")
+    assert main(["approve", "--run-dir", str(tmp_path / "run"), "--python-import", "xml.etree.ElementTree"]) == 0
+    assert json.loads((control / "run.json").read_text())["approved_imports"] == ["xml.etree.ElementTree"]
 
 
 def test_integrity_reports_a_malformed_manifest_instead_of_crashing(tmp_path):

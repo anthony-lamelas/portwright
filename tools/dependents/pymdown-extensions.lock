@@ -1,0 +1,8 @@
+# Exact versions for pymdown-extensions 13.1.2's tests, without Markdown (the original or the port is installed separately).
+# Regenerate with: python tools/dependents/run.py --lib markdown --lock
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+pygments==2.19.2
+pytest==9.1.1
+pyyaml==6.0.4

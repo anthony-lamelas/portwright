@@ -204,9 +204,13 @@ class Workspaces:
         So in a worktree, git is pointed at the worktree's own record inside the main
         repository, which agents can't reach, and hooks and fsmonitor are off everywhere.
         """
-        location = []
         if cwd is not None and Path(cwd).resolve() != self.repo:
             location = [f"--git-dir={self._admin_dir(cwd)}", f"--work-tree={Path(cwd).resolve()}"]
+        else:
+            # Name the main repository's own .git, so git never goes looking upward: before
+            # the port is scaffolded there is no .git here, and a discovered parent
+            # repository (the checkout the run lives in) would get the commit (#102).
+            location = [f"--git-dir={self.repo / '.git'}", f"--work-tree={self.repo}"]
         return subprocess.run(
             ["git", *location, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
              "-c", "user.name=portwright", "-c", "user.email=portwright@users.noreply.github.com",
@@ -240,7 +244,10 @@ class Workspaces:
         self._git("update-ref", "refs/portwright/last-rejected", revision)
 
     def commit(self, path: str | Path, message: str) -> bool:
-        """Commit everything in a worktree. Returns False if nothing changed."""
+        """Commit everything in a worktree. Returns False if nothing changed, or if the
+        port isn't a repository yet (a run that stopped at intake)."""
+        if Path(path).resolve() == self.repo and not (self.repo / ".git").exists():
+            return False
         self._git("add", "-A", cwd=path)
         if self._git("diff", "--cached", "--quiet", cwd=path, check=False).returncode == 0:
             return False
