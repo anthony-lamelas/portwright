@@ -15,6 +15,7 @@ This report shows the port matched the original on the inputs tested. It doesn't
 
 - **Sets holding a NaN** (harness issue #78). A NaN's hash is its memory address, so a set or frozenset of more than one item where an item is, or holds, a NaN was ordered differently from run to run. The shim and the core (`value.rs`, `hash_by_address`) now refuse these with a fixed `TypeError`, and the checks' `REFUSED` values include them.
 - **Re-checked** in the toolchain image (CPython 3.12.14, seed 20261101, 150 examples), with warnings compared (#84): no differences across 28,858 calls; 14 calls not compared because the original timed out or crashed. All 262 shim tests pass. The gate table and figures below predate this change.
+- **Re-gated with the gates of 2026-11-29** (`tools/recheck.py`: integrity, Rust quality, license, build and the differential, now with the public-names comparison and the subclass and round-trip probes, harness issues #93 and #101; CPython 3.12.14, seed 20261101, 150 examples). Every gate passes: no differences across 28,858 calls; 14 calls not compared because the original timed out or crashed.
 
 ## Gates
 | Gate | Result | Detail |

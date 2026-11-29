@@ -236,6 +236,7 @@ def fix_loop_stub(workspaces, tmp_path, agent, rounds=5):
         paths=SimpleNamespace(control=tmp_path / "control"),
     )
     stub._rounds_asking_a_person = lambda name, ignore=frozenset(): Porter._rounds_asking_a_person(stub, name, ignore)
+    stub._grant_routine = lambda requests, failure: Porter._grant_routine(stub, requests, failure)
     return stub
 
 

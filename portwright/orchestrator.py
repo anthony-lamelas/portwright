@@ -425,7 +425,7 @@ class Porter:
         api = extract_api(destination if package.is_dir() else self.paths.upstream_src)
         surface = self._original_surface()
         # Every public name the port must provide, known before the planner freezes the
-        # bindings: pytimeparse's run had to stop for a person to unfreeze them (#93).
+        # bindings: pytimeparse's run had to stop for a person to unfreeze them (#94).
         atomic_write(self.paths.public / "manifest.json", json.dumps(
             {"api": api, "surface": surface, "module": config.module, "commit": commit, "url": config.url}, indent=1))
         baseline = upstream_gate(self.paths.tests_full, self.reference, self.reference, name="upstream_baseline")

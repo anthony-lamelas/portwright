@@ -15,6 +15,7 @@ This report shows the port matched the original on the inputs tested. It doesn't
 
 In the toolchain image (CPython 3.12.14, seed 20261101, 150 examples), after the harness started comparing warnings (harness issue #84): no differences across 62,093 calls, and all 54 shim tests pass. The code is unchanged.
 
+- **Re-gated with the gates of 2026-11-29** (`tools/recheck.py`: integrity, Rust quality, license, build and the differential, now with the public-names comparison and the subclass and round-trip probes, harness issues #93 and #101; CPython 3.12.14, seed 20261101, 150 examples). Every gate passes: no differences across 62,093 calls.
 
 ## Gates
 | Gate | Result | Detail |

@@ -21,6 +21,7 @@ This report shows the port matched the original on the inputs tested. It doesn't
 - **Rust mutation re-run** with the harness's gate (sample 40, seed 20262101): the checks caught all 37 viable mutants; 3 weren't viable.
 - **Re-checked again with the port's workers in their own container under the audit-hook guard** (harness issues #88): the same single difference, and all 242 shim tests pass.
 - The gate table and figures below predate these changes. Fuzzing was re-run for 30 s per target, with no crashes in 7 targets.
+- **Re-gated with the gates of 2026-11-29** (`tools/recheck.py`: integrity, Rust quality, license, build and the differential, now with the public-names comparison and the subclass and round-trip probes, harness issues #93 and #101; CPython 3.12.14, seed 20261101, 150 examples). Integrity, Rust quality, license and build pass. Four kinds of difference, none approved, all from the new probes: a `Match` can't be copied with `copy.copy` and a `Pattern` can't be pickled, where the shim's objects can; and subclassing `error` with other arguments (a float, an empty message) raises where the shim's works.
 
 ## Gates
 | Gate | Result | Detail |
