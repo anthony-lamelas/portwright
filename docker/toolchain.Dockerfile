@@ -28,8 +28,9 @@ RUN pip install --no-cache-dir "maturin>=1.7,<2"
 RUN cargo install --locked cargo-nextest cargo-llvm-cov cargo-mutants cargo-deny cargo-fuzz \
     && rm -rf /opt/cargo/registry /opt/cargo/git
 RUN chmod -R a+rwX /opt/cargo /opt/rustup
-# freezegun: a test dependency of ported libraries (humanize).
-RUN pip install --no-cache-dir "pytest>=8" "hypothesis>=6.100" "coverage>=7.5" "freezegun>=1.5"
+# freezegun: a test dependency of ported libraries (humanize); tzdata and attrs: a
+# dependency and a test dependency of python-dateutil 4.
+RUN pip install --no-cache-dir "pytest>=8" "hypothesis>=6.100" "coverage>=7.5" "freezegun>=1.5" "tzdata>=2025.2" "attrs>=21.2"
 # Claude Code for agent sandboxes, pinned so runs are repeatable.
 # pipefail: a failed download must fail the build, not leave a dangling link.
 RUN HOME=/opt/claude bash -o pipefail -c 'mkdir -p $HOME && curl -fsSL https://claude.ai/install.sh | bash -s 2.1.316' \
@@ -45,7 +46,7 @@ COPY --from=python313 /usr/local/ /opt/python3.13/
 RUN for v in 3.11 3.13; do \
       ln -sf "/opt/python$v/bin/python$v" "/usr/local/bin/python$v" \
       && "python$v" -m pip install --no-cache-dir -q --disable-pip-version-check \
-           "pytest>=8" "hypothesis>=6.100" "coverage>=7.5" "freezegun>=1.5" \
+           "pytest>=8" "hypothesis>=6.100" "coverage>=7.5" "freezegun>=1.5" "tzdata>=2025.2" "attrs>=21.2" \
       && "python$v" -c "import hypothesis, pytest"; \
     done
 
