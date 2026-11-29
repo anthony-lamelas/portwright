@@ -59,3 +59,11 @@ To find tests that only fail because of the subset, I ran each suite with real P
 
 - **Toolchain base images from mirror.gcr.io.** Docker Hub returned 429 for every base-image lookup, through retries. Command: `docker pull mirror.gcr.io/library/python:<tag>` for 3.11.18, 3.12.14 and 3.13.18-bookworm, each tagged as `python:<tag>`, then the README's build with `--pull=false`. The mirror is Google's copy of the same official images. Rejected: waiting out Docker Hub's limit, which other sessions keep hitting.
 - **`--max-agents 2`.** About 30 independent lexer and formatter modules can be ported in parallel, so this roughly halves wall time for about the same total usage. Rejected: the default of one agent at a time (slower), and more than two (heavier bursts on the usage limits the other three runs share).
+- **Domain review: ruling, then accepted.** The review found 31 inputs that reach code outside Pygments (codecs, locale, plugins, gzip, `ast.literal_eval`, file writes, the regex engine, hash order, token attributes). Commands:
+  - `as-porter .venv/bin/python -m portwright.cli decide --run-dir runs/pygments "$(cat runs-notes/pygments-ruling-domain.txt)"` (the ruling's full text is in that file);
+  - `as-porter .venv/bin/python -m portwright.cli approve --run-dir runs/pygments --domain`;
+  - `runs/pygments-run.sh --redo checks`.
+
+  What the ruling keeps in the domain, because dependents need it: user subclasses of the lexer, formatter, filter and style classes, Python callbacks, and caller `outfile` objects (rich subclasses `Style`; the upstream tests subclass `RegexLexer`). Codecs, locale, plugins and gzip may be delegated to CPython as value conversions, so they match exactly. What it takes out: only what the original itself leaves undefined (hash and set order, timing output, gzip header times, catastrophic backtracking) or reaches only through accidental imports (`get_style_by_name('os')`, `Name.__class__`). Rejected:
+  - Refusing caller-defined classes, the review's suggestion for several gaps: the drop-in would break rich, and RegexLexer subclassing is the core API.
+  - A fixed list of codecs: needless differences for real users' encodings.
