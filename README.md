@@ -4,7 +4,7 @@
 
 Agents write the Rust. Ordinary code decides whether the work counts. The original Python library is the reference throughout. Agents choose test inputs, but the original supplies every expected answer, and no agent judges its own work.
 
-> Status: two real ports so far: [`ports/parse`](ports/parse), from [`parse`](https://github.com/r1chardj0n3s/parse), and [`ports/isodate`](ports/isodate), from [`isodate`](https://github.com/gweis/isodate). Not actively maintained. Unofficial; not affiliated with the authors of any library it ports.
+> Status: three library ports so far, [`ports/parse`](ports/parse) from [`parse`](https://github.com/r1chardj0n3s/parse), [`ports/isodate`](ports/isodate) from [`isodate`](https://github.com/gweis/isodate) and [`ports/pytimeparse`](ports/pytimeparse) from [`pytimeparse`](https://github.com/wroberts/pytimeparse), plus four ports of Python's built-ins (pycompat, below). Not actively maintained. Unofficial; not affiliated with the authors of any library it ports.
 
 ## What a run does
 
@@ -193,7 +193,10 @@ git clone https://github.com/r1chardj0n3s/parse target/src/parse
 - **Subscription without a local login** (a cloud container, say): run `claude setup-token` on your own computer and set the result as `CLAUDE_CODE_OAUTH_TOKEN` (or as `PORTWRIGHT_OAUTH_TOKEN` where that name is hidden from commands, as in a Claude Code cloud session). Subscription mode then passes that token to each agent's container instead of copying the access token from `~/.claude/.credentials.json`. Unlike that copy, the token is long-lived and can't be narrowed, so anyone who can read the environment can use your subscription.
 - **A network that re-signs TLS** (a cloud container's egress proxy, say): build the image with `--secret id=extra_ca,src=<pem>` to add those CAs to its trust store, which the build, cargo and the agents' Claude Code all use. In a Claude Code cloud session, the CAs are the `O = Anthropic` certificates in `/root/.ccr/ca-bundle.crt`. Direct connections, which the agents' proxy makes, are signed by the egress gateway CA, not by `agent-proxy-ca.crt`. If a build host such as `downloads.claude.ai` only resolves through the session's proxy, also pass `--build-arg HTTPS_PROXY="$HTTPS_PROXY"`; BuildKit doesn't keep it in the image.
 - **Resume:** run the same command again. Runs survive crashes and usage limits; `--wait` waits out limits for up to 72 hours.
-- **Approve:** `portwright.cli approve --run-dir ... "<difference>"` approves a proposed difference, `--crate` adds a crate to the approved list, and `--domain` accepts a shim domain review's findings, and `--remove` withdraws an approved difference or crate (rerun with `--redo final_review` afterwards). Only a person should do any of these.
+- **Approve:** `portwright.cli approve --run-dir ... "<difference>"` approves a proposed difference, `--crate` adds a crate to the approved list, and `--domain` accepts a shim domain review's findings, and `--remove` withdraws an approved difference or crate (rerun with `--redo final_review` afterwards). Only a person should do any of these. A difference's signature names the kinds of arguments, as in `parse (bytes) outcome.args.v[0].v`, so an approval covers only calls like the one approved.
+- **Fewer stops:** every prompt carries [`portwright/default_rulings.md`](portwright/default_rulings.md), standard answers to questions every run asked a person; a person's own rulings override them, and `--no-default-rulings` leaves them out. A request to unfreeze the bindings only to add public names the comparison finds missing is granted without a person, and logged.
+- **Real dependents:** `--dependents LIB` runs the projects in `tools/dependents/LIB.json` against a drop-in wheel of the finished port (installed under the original's name and version) as the `drop_in` gate. Their tests run on the host, unsandboxed. `tools/dependents/run.py` runs the same as a report.
+- **Other Pythons:** `--also-python 3.13` (or 3.11, repeatable) compares the finished port with the original on that Python too, as a `differential_py3.13` gate for a person to read.
 - **Cost:** the `parse` run took 31 agent sessions and about $56 of API-equivalent usage, as estimated by Claude Code: porters $12, debuggers $15, performance $18, everything else $11. That total includes debugger sessions whose fixes were rejected because of the harness bugs above. It doesn't include building the harness.
 - **Parallel agents:** `--max-agents 2` runs independent tasks at once, each in its own worktree. All agent containers on the machine together, across runs, are capped at 60% of RAM; a session that doesn't fit waits (#73). Gate containers get 40% of RAM, at most 6 GB each (`PORTWRIGHT_GATE_MEMORY`), and all of them on the machine together share that 40%; one that doesn't fit waits (#83).
 - **Disk:** sessions, gates and builds refuse to start with less than 10 GB free (`PORTWRIGHT_MIN_FREE_GB`). The run pauses with exit code 4; free space and run the same command again.
@@ -206,13 +209,14 @@ git clone https://github.com/r1chardj0n3s/parse target/src/parse
 
 - A pass means **matched on the inputs tried**. Uncaught planted bugs and surviving mutants in the report mark blind spots.
 - **The original library and its tests run on the host, outside Docker.** Only port libraries you trust.
-- **Known holes against a determined cheat** (docs/harness-issues.md AB to AD): under strict bindings, a Python object reaching `str()` through a generic or an untyped variable isn't seen by the source scan; the comparison doesn't look past 40 levels of nesting, 1,000 iterator items or `at 0x` in a repr; one approved difference covers every difference at the same place; and a port can tell when it's being compared.
+- **Known holes against a determined cheat** (docs/harness-issues.md AC): the comparison doesn't look past 40 levels of nesting, 1,000 iterator items or `at 0x` in a repr. Strict bindings now build against a PyO3 whose formatting can't run CPython's `str()` (#98), and a sample of calls is replayed where the port can't tell it's compared (#99); a port that inspected its call stack during that replay could still tell.
+- **Public names and protocols:** every comparison requires the original's public module names, subclassing that changes arguments, and pickling and copying of returned objects (#93). Ports made before this (parse's fix aside) haven't been checked against it.
 - Docker setup:
   - Agent containers run with `--network none` and `--cap-drop ALL`.
   - Snap Docker breaks `no-new-privileges`, so it isn't set.
   - The short-lived session token is passed into the sandbox, and the proxy allows only the hosts listed above.
   - Only the trusted toolchain image build uses host networking.
-- **Python version:** behavior is matched against one Python version (3.12.14 here). Unicode data and standard library details differ between versions.
+- **Python version:** agents and the main gates work on one Python version (3.12.14 here). `--also-python` compares on 3.11 or 3.13 at the end, but agents don't fix what it finds. Unicode data and standard library details differ between versions.
 - **Tested only here:** the harness has only been tested on Linux with snap Docker.
 - **Parallel scheduling** works and is tested on the fixture library, but the `parse` run used one agent at a time.
 
@@ -226,6 +230,8 @@ docker/            the toolchain image
 tests/             harness tests with a fixture library and scripted agents
 ports/parse/       the generated port, its checks, and CONFORMANCE.md
 ports/isodate/     the same for isodate, with its vendored pc_re and pc_datetime crates
+ports/pytimeparse/ the same for pytimeparse, with its vendored pc_re crate
+tools/dependents/  real projects' tests run against a port (configs, locks, reports)
 pycompat/shims/    one-line shims over Python's built-ins, with their tests and planted bugs
 pycompat/ports/    finished pycompat crates, their checks, and CONFORMANCE.md
 docs/              the harness issues log
