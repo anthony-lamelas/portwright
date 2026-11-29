@@ -143,3 +143,15 @@ image was intact. The run resumed from checks at 16:25 UTC.
 - Rerun: none needed. Workers load worker.py from disk on every launch, so the next judgement uses the
   fix (from the easter debugger, session 11, on). Any difference proposed for this repr will be
   withdrawn, not approved.
+- 20:49 UTC: the module fix was half live. Judgement relativedelta-a3 compared a reference `object`
+  against a candidate `module`. A gate container started before the fix kept the old worker.py,
+  which it bind-mounts as a single file. I restarted the run so every container runs the same
+  code. easter and relativedelta have used 3 of their 5 attempts.
+
+### H3 (#114). A killed run's gate containers outlived the restart (20:52 UTC)
+- My `pkill -f` matched the `runuser` wrapper, and runuser SIGKILLed the orchestrator, so its
+  cleanup didn't run. Gate containers have no run label, so the new run's startup cleanup missed
+  them. They watch the shared heartbeat file, which the new run kept fresh. I removed them by hand.
+- Fix: each start deletes earlier heartbeat files and writes its own. The test is in
+  `tests/test_resources.py`. Operator note: stop the run with
+  `kill -TERM <python pid>`, not `pkill -f`.
