@@ -1,0 +1,72 @@
+# dateutil 4.0.0 port: decisions needed
+
+## Stop 1: domain review (checks phase, 2026-11-29 07:17 UTC)
+
+**Where the run is:** intake passed (5061/5061 upstream tests on the original, 127 public
+APIs, 230 tests held back). The `domain_reviewer` session (~$0.28) then reported 23 inputs whose
+results depend on code outside dateutil. Since dateutil itself can't be changed, the run stopped
+before checks. The full report is at `runs/dateutil/control/domain_review.md`.
+
+**What it asks a person to do:**
+
+1. Optionally record how agents should handle these gaps:
+   `python -m portwright.cli decide --run-dir runs/dateutil "<ruling>"`
+2. Accept the findings: `python -m portwright.cli approve --run-dir runs/dateutil --domain`
+3. Resume with `--redo checks` (same run command plus `--redo checks`).
+
+**What I recommend:** record the ruling below with `decide`, then `approve --domain`, then
+`--redo checks`. Every finding is a real property of dateutil, and nothing about the library
+can be changed, so accepting them is the only way forward. Without a ruling, though, agents
+would have to work out the 23 items one by one, and several have more than one sensible answer
+(timezone database, clock, process-global state). The gate containers set `/etc/localtime` to
+`Etc/UTC`, leave `TZ` empty, and ship `/usr/share/zoneinfo` plus `tzdata` 2026f, so
+"match the original in the gate environment" is a well-defined target.
+
+### Recommendation for each finding
+
+| # | Finding | Recommendation |
+|---|---|---|
+| 1 | gettz/tzfile read the filesystem, `TZ`, TZPATH, `tzdata` | Match the original: the same search order (TZ, TZPATH/PYTHONTZPATH, then the `tzdata` package's files) and the same repr paths and `Invalid TZif file` errors. Don't bundle a separate database. Results are compared in the gate image only |
+| 2 | tzlocal / `parse('12:00 UTC')` use `time.timezone`/`tzname` | Match the original on the gate's UTC host. Behavior on hosts in other zones isn't compared, so it isn't a difference |
+| 3 | The current time (default date, the two-digit-year window, rrule without dtstart, `today()`) | Read the system clock as the original does. Differences that come only from the clock moving between calls aren't differences |
+| 4 | `parse()` of streams/bytes | Match: call the caller's `.read()`, decode bytes the same way, and raise the same `UnicodeDecodeError`/`TypeError` |
+| 5 | Callable/dict-like `tzinfos`, caller tzinfo objects | Match: call them as the original does (this is core dateutil API) |
+| 6 | parserinfo subclasses, truthiness of flags | Match: honor subclass overrides (the documented way to localize the parser) and any object's `__bool__` |
+| 7 | float()/Decimal() grammar for numeric tokens | Already covered by the default rulings: match CPython |
+| 8 | Warnings, `ParserError` str | Match: issue the same warning categories through Python's warnings machinery, so filters and `-W error` behave the same; keep the raw `%s` template in `args` |
+| 9 | rrule duck typing; `wkst=None` reads `calendar.firstweekday()` | Match the duck typing and CPython's messages. For `calendar.firstweekday()`, use the default (0) and ignore a process that changed it, as the default rulings do for the decimal context and recursion limit |
+| 10 | between/after/before with mixed types, naive/aware, overflow | Match the comparison semantics and CPython's messages |
+| 11 | rrulestr TZID, splitlines/upper | Match (same gettz backend as #1; Unicode rules are covered by the default rulings) |
+| 12 | relativedelta floats, `%g` repr, datetime subclasses | Match float arithmetic and formatting. For date/datetime subclasses, keep the result's type as the original does, through the object's own methods. If that turns out to be impossible, propose a difference instead of refusing subclasses quietly |
+| 13 | easter() with str/float/bool/out-of-range | Match, including float floor-division and the `datetime.date` range message |
+| 14 | tzoffset names, timedelta messages, the instance cache | Match: any hashable name, `repr(name)`, timedelta's TypeError text, and cache identity (`tzoffset(None, 0) is tzoffset(None, 0)` while a reference is held) |
+| 15 | Hashing, weakref cache lifetime, pickling | Match what callers can observe (hashability, the unhashable message, pickling round trips). When a weak cache entry is collected depends on GC timing, which isn't compared |
+| 16 | tzical opens files with the locale's default encoding | Match `open()` under the gate's locale; other locales aren't compared |
+| 17 | available_iana_timezones, zoneinfo tarball, tzdata version | Match in the gate image (same files, same sort, same paths and warnings) |
+| 18 | TZPATH / reset_tzpath | Match zoneinfo's behavior, messages and warnings, including the live module attribute |
+| 19 | tzwin on Linux | Match: `None`/ImportError as on Linux; no registry code |
+| 20 | isoparse bytes/ASCII, datetime limits, lazy utcoffset error | Match the messages and the point at which they're raised |
+| 21 | utils duck typing | Match: call the caller's objects' operators as the original does |
+| 22 | tzlocal at out-of-range timestamps | Match the gate host (UTC, glibc). Other platforms' strerror text isn't compared |
+| 23 | Huge ints, bool, `__index__`/`__int__` | Default rulings plus: match CPython's OverflowError/ValueError texts from datetime/timedelta/calendar |
+
+**Suggested ruling text** (one `decide` call):
+
+> dateutil domain: match the original as it runs in the gate image (TZ unset, /etc/localtime = UTC,
+> the image's /usr/share/zoneinfo and tzdata package, the C.UTF-8 locale, glibc). Read the tz
+> database, TZ, TZPATH and the system clock the way the original does, and call caller objects
+> (tzinfos callables and mappings, tzinfo objects, parserinfo subclasses, file-like objects, datetime
+> subclasses, operator duck typing) for the same purposes. Behavior on other hosts, zones, locales
+> or platforms isn't compared. Differences caused only by the clock moving between calls, or by
+> when the garbage collector clears weak caches, aren't differences. Ignore process-global settings
+> a caller changed (calendar.setfirstweekday), as for the decimal context. Issue warnings through
+> Python's warnings module with the original's categories. If matching a caller-object behavior
+> turns out to be impossible, propose a difference; don't refuse silently.
+
+Commands once you agree (run from the repo root as the `ubuntu` user):
+
+```sh
+.venv/bin/python -m portwright.cli decide --run-dir runs/dateutil "<ruling text above>"
+.venv/bin/python -m portwright.cli approve --run-dir runs/dateutil --domain
+# then rerun the original run command with --redo checks appended
+```
