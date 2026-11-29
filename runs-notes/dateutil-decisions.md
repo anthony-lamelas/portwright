@@ -82,3 +82,31 @@ Commands once you agree (run from the repo root as the `ubuntu` user):
   the user adds a permission rule that lets this session run `portwright.cli decide`/`approve`.
   After that I'll resume with `--redo checks`.
 - Before any `--redo`, claude/festive-cray-w1zpec (375e56d, #101) was merged into this branch (8fb323b).
+
+## Decided by the agent
+
+The user authorized this directly in the session (2026-11-29 16:24 UTC): the agent may run
+`decide`, `approve --domain`, `approve --crate` and `grant` on its own recommendations, under the
+standing policy. Crucial differences (a different result or exception type on ordinary documented
+input, anything security-related, anything a dependent's tests catch) stay unapproved and are
+listed at the end.
+
+### D1. Domain ruling (16:24 UTC)
+- Command: `portwright.cli decide --run-dir runs/dateutil "<the suggested ruling text above, verbatim>"`
+- Why: it gives agents one consistent target for the 23 findings. Match the original in the gate
+  image, call caller objects as the original does, and don't count clock drift, GC timing or
+  caller-changed process-global settings as differences.
+- Rejected alternative: accepting the findings with no ruling. Agents would then settle each of
+  the 23 items on their own, and debugger rounds would likely disagree about the tz database and
+  the clock.
+
+### D2. Accept the domain review (16:24 UTC)
+- Command: `portwright.cli approve --run-dir runs/dateutil --domain`, then the run command with `--redo checks`
+- Why: every finding is a real property of dateutil, and the library can't be changed. The ruling
+  in D1 says how to handle them. The accepted gaps are listed in the report.
+- Rejected alternative: pinning or patching dateutil's environment behavior. That would mean
+  porting something other than dateutil 4.0.0.
+
+Note: the container restarted around 16:24 UTC and dockerd stopped with it. The first resume
+failed with "toolchain image isn't built". I restarted dockerd with `portwright-start-docker`; the
+image was intact. The run resumed from checks at 16:25 UTC.
