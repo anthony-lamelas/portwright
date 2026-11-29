@@ -130,3 +130,16 @@ image was intact. The run resumed from checks at 16:25 UTC.
   `tz.tzwin`/`tz.tzwinlocal` (None on Linux) stay.
 - Rerun: stopped the run during round-1 judging and reran with `--redo intake` (18:35 UTC). The
   existing checks are kept, and the domain-review acceptance holds.
+
+### H2 (#113). Module values were compared by repr, which includes the checkout path (20:45 UTC)
+- Symptom: easter-a1/a2 and relativedelta-a1/a2 were all rejected at the gate. The only difference
+  was `repr(dateutil.easter)`, `<module 'dateutil.easter' from '/work/upstream/src/...'>`, against the
+  port's `<module 'dateutil.easter'>`. Each porter said it was a harness artifact, and relativedelta-a2
+  filed it as a difference.
+- Cause: `canon()` in portwright/compare/worker.py had no case for modules, so they fell through to
+  the generic object case (repr).
+- Fix: compare modules by `__name__`, keeping a handle. The test is in `tests/test_outcomes.py`, and it
+  fails on the old code.
+- Rerun: none needed. Workers load worker.py from disk on every launch, so the next judgement uses the
+  fix (from the easter debugger, session 11, on). Any difference proposed for this repr will be
+  withdrawn, not approved.
