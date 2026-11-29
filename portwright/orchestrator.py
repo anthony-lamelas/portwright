@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -116,6 +117,9 @@ class Config:
     # Standard answers to questions every run raised (portwright/default_rulings.md).
     # They go into every prompt, below a person's own rulings, which override them.
     default_rulings: bool = True
+    # tools/dependents/<name>.json: real projects' tests, run against a drop-in wheel of
+    # the finished port as the drop_in gate. Their tests run on the host, unsandboxed.
+    dependents: str = ""
 
 
 DEFAULT_RULINGS = Path(__file__).with_name("default_rulings.md")
@@ -476,6 +480,23 @@ class Porter:
                          "to add the public names the surface comparison reports missing.\n")
         self._log(f"  granted {', '.join(sorted(names))}: the request only adds missing public names")
         return sorted(names)
+
+    def _drop_in_gate(self) -> GateResult:
+        """Real dependents' own tests pass with the port installed as the original (#93)."""
+        from portwright import dependents
+
+        config_path = dependents.CONFIG_DIR / f"{self.config.dependents}.json"
+        work = self.paths.build / "dependents"
+        try:
+            config = json.loads(config_path.read_text())
+            wheel = dependents.build_wheel(self.paths.port, work)
+            uv = os.environ.get("PORTWRIGHT_UV") or shutil.which("uv") or "uv"
+            results = dependents.run_dependents(config, work, uv, wheel)
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            return GateResult("drop_in", False, f"the dependents couldn't run: {error}", {})
+        passed, summary, details = dependents.drop_in_summary(results)
+        dependents.write_report(config, wheel, results, self.paths.control / "dependents.md")
+        return GateResult("drop_in", passed, summary, details)
 
     def _written_canaries(self):
         return load_written_canaries(self.paths.control / "canaries", f"{Path(self.config.package_path).name}/__init__.py")
@@ -1412,6 +1433,8 @@ class Porter:
         if finished:
             verdict = self._verify_main()
             self._record(self._holdout_gate(), "holdout_tests")
+            if self.config.dependents:
+                self._record(self._drop_in_gate())
             if state.get("fuzzed_commit") and state["fuzzed_commit"] != self.workspaces.head():
                 # Rust merged after hardening (review fixes, cleanup, performance) was never
                 # fuzzed, and could even stop the frozen targets building. The verdict

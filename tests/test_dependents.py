@@ -1,13 +1,11 @@
 """The dependents report flags a test only if it passed in every original run and failed with the port."""
 
-import importlib.util
-import sys
-from pathlib import Path
+import importlib.metadata
+import zipfile
 
-spec = importlib.util.spec_from_file_location("dependents_run", Path(__file__).resolve().parents[1] / "tools/dependents/run.py")
-dependents = importlib.util.module_from_spec(spec)
-sys.modules["dependents_run"] = dependents  # dataclasses look their module up here
-spec.loader.exec_module(dependents)
+from portwright import dependents
+from portwright.dropin import make_drop_in
+
 Outcome = dependents.Outcome
 
 
@@ -45,3 +43,24 @@ def test_junit_keeps_the_worst_entry_for_a_test(tmp_path):
     )
     tests = dependents.read_junit(junit)
     assert tests["m::t"][0] == "error" and tests["m::u"][0] == "skipped"
+
+
+def test_a_drop_in_wheel_installs_as_the_original(tmp_path):
+    """Dependents declare the original's name and read its version, so the port must look like it."""
+    wheel = tmp_path / "parse_rust_port-0.1.0-cp312-cp312-manylinux_2_34_x86_64.whl"
+    with zipfile.ZipFile(wheel, "w") as built:
+        built.writestr("parse/__init__.py", "from .parse import *\n")
+        built.writestr("parse/parse.cpython-312-x86_64-linux-gnu.so", b"\x7fELF compiled")
+        built.writestr("parse_rust_port-0.1.0.dist-info/METADATA", "Metadata-Version: 2.4\nName: parse-rust-port\nVersion: 0.1.0\nSummary: Experimental port\n")
+        built.writestr("parse_rust_port-0.1.0.dist-info/WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: false\n")
+        built.writestr("parse_rust_port-0.1.0.dist-info/RECORD", "stale\n")
+    drop_in = make_drop_in(wheel, "parse", "1.22.4", tmp_path / "out")
+    assert drop_in.name == "parse-1.22.4-cp312-cp312-manylinux_2_34_x86_64.whl"
+    site = tmp_path / "site"
+    with zipfile.ZipFile(drop_in) as built:
+        built.extractall(site)
+        assert built.read("parse/parse.cpython-312-x86_64-linux-gnu.so") == b"\x7fELF compiled", "the code is unchanged"
+        record = built.read("parse-1.22.4.dist-info/RECORD").decode()
+    found = {d.metadata["Name"]: d.version for d in importlib.metadata.distributions(path=[str(site)])}
+    assert found == {"parse": "1.22.4"}
+    assert "parse/parse.cpython-312-x86_64-linux-gnu.so,sha256=" in record and "stale" not in record
