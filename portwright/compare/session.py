@@ -487,7 +487,7 @@ class Session:
         left = self.reference.request({"op": "surface"})
         if left.get("kind") != "surface":
             return []  # the original can't list its names here, so there's nothing to require
-        right = self.candidate.request({"op": "surface"})
+        right = self.candidate.request({"op": "surface", "names": sorted(left["names"])})
         theirs_all = right.get("names", {}) if right.get("kind") == "surface" else {}
         problems = []
         for name, mine in left["names"].items():

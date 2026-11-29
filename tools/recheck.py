@@ -25,6 +25,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from portwright.evaluation import Project, verify  # noqa: E402
+from portwright.intake import write_build_time_files  # noqa: E402
 from portwright.scaffold import crate_names  # noqa: E402
 
 PORTS = {
@@ -56,6 +57,9 @@ def _original(name: str, spec: dict, work: Path, conformance: str) -> Path:
         shutil.rmtree(clone, ignore_errors=True)
         subprocess.run(["git", "clone", "-q", spec["git"], str(clone)], check=True)
     subprocess.run(["git", "-C", str(clone), "checkout", "-q", "--detach", commit], check=True)
+    # Files the build generates, such as isodate's setuptools-scm version.py, as intake writes them.
+    package = (Path(spec["package_parent"]) / name).as_posix()
+    write_build_time_files(clone, package, clone / package)
     return clone / spec["package_parent"]
 
 
@@ -87,23 +91,25 @@ def recheck(name: str, work: Path) -> dict:
     failing = next((g for g in verdict.gates if not g.passed), None)
     divergences = sorted(failing.details.get("divergences", {})) if failing else []
     return {"port": name, "passed": verdict.passed, "gates": gates, "divergences": divergences,
-            "examples": {sig: failing.details["divergences"][sig].get("example", "") for sig in divergences[:20]} if failing else {}}
+            "examples": {sig: failing.details["divergences"][sig].get("example", "") for sig in divergences[:40]} if failing else {}}
 
 
 def main(argv: list[str]) -> int:
     names = argv or list(PORTS)
     work = REPO / "target" / "recheck"
     work.mkdir(parents=True, exist_ok=True)
-    results = []
+    saved = work / "results.json"
+    # Rechecking some ports keeps the others' last results.
+    results = [r for r in (json.loads(saved.read_text()) if saved.exists() else []) if r["port"] not in names]
     for name in names:
         print(f"== {name}", flush=True)
         result = recheck(name, work)
         results.append(result)
         for gate in result["gates"]:
             print(f"  {'PASS' if gate['passed'] else 'FAIL'} {gate['name']}: {gate['summary']}", flush=True)
-        for signature in result["divergences"][:20]:
+        for signature in result["divergences"][:40]:
             print(f"    - {signature}", flush=True)
-        (work / "results.json").write_text(json.dumps(results, indent=1))
+        saved.write_text(json.dumps(sorted(results, key=lambda r: list(PORTS).index(r["port"])), indent=1))
     return 0
 
 

@@ -336,7 +336,8 @@ def _describe_warnings(caught) -> list:
 PROBE_KEYWORD = "_portwright_probe"
 # Types of module-level values that are plumbing, not part of a library's surface: a
 # module's logger, typing aliases and TypeVars, and __future__ feature flags.
-_PLUMBING_MODULES = frozenset({"logging", "typing", "typing_extensions", "__future__"})
+# "_io": a module-level `with open(...) as infile` leaves a closed file behind (pytimeparse).
+_PLUMBING_MODULES = frozenset({"logging", "typing", "typing_extensions", "__future__", "_io"})
 SURFACE_DEPTH = 3
 
 
@@ -406,19 +407,72 @@ def _subclassable(cls) -> bool:
     return True
 
 
+def _describe_value(value) -> dict:
+    """How a public name is used, coarsely: a Rust class stands in for a Python one."""
+    if isinstance(value, types.ModuleType):
+        return {"kind": "module"}
+    if isinstance(value, type):
+        return {"kind": "class", "own_init": value.__init__ is not object.__init__,
+                "subclassable": _subclassable(value)}
+    if callable(value):
+        return {"kind": "callable"}
+    if _plain(value):
+        return {"kind": "data", "value": canon(value, Handles())}
+    return {"kind": "object"}
+
+
+def _imported_names(module, root: str) -> set:
+    """Names ``module``'s own source binds by importing them from somewhere else.
+
+    In a submodule, ``from decimal import ROUND_FLOOR`` or ``from .duration import Duration``
+    doesn't make the name that submodule's API (isodate's audit), so these are left out
+    unless ``__all__`` lists them. In the package itself, imports from its own modules are
+    how it publishes names, so only imports from outside the package are left out.
+    """
+    import ast
+
+    path = getattr(module, "__file__", None)
+    if not path or not path.endswith(".py"):
+        return set()
+    try:
+        with open(path, encoding="utf-8") as source:
+            tree = ast.parse(source.read())
+    except BaseException:
+        return set()
+    package = module.__name__ == root
+    names = set()
+
+    def visit(nodes):
+        for node in nodes:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                own = isinstance(node, ast.ImportFrom) and (node.level > 0 or _within(node.module, root))
+                if not (package and own):
+                    names.update((alias.asname or alias.name).split(".")[0] for alias in node.names)
+            for field in ("body", "orelse", "finalbody", "handlers"):
+                visit(getattr(node, field, []) or [])
+
+    visit(tree.body)
+    listed = getattr(module, "__all__", None)
+    return names - set(listed) if isinstance(listed, (list, tuple)) else names
+
+
 def describe_surface(module, root: str) -> dict:
     """Every public name a library defines, how it is used, and plain data's value.
 
     Names are dotted from the module, into its own public submodules. A port has to
     provide each one: parse_type read ``parse.PARSE_RE``, which the gates never called
     (#93). Kinds are deliberately coarse, so a Rust class stands in for a Python one
-    and a Rust object for a compiled pattern; plain data must match exactly.
+    and a Rust object for a compiled pattern; plain data must match exactly. Run on the
+    original only: the port is asked for these names by ``lookup_surface``.
     """
     found = {}
 
     def walk(obj, prefix, depth):
+        imported = _imported_names(obj, root)
         for name in sorted(dir(obj)):
-            if name.startswith("_"):
+            if name.startswith("_") or name in imported:
                 continue
             try:
                 value = getattr(obj, name)
@@ -427,21 +481,31 @@ def describe_surface(module, root: str) -> dict:
             if _foreign(value, root):
                 continue
             full = prefix + name
-            if isinstance(value, types.ModuleType):
-                found[full] = {"kind": "module"}
-                if depth < SURFACE_DEPTH:
-                    walk(value, full + ".", depth + 1)
-            elif isinstance(value, type):
-                found[full] = {"kind": "class", "own_init": value.__init__ is not object.__init__,
-                               "subclassable": _subclassable(value)}
-            elif callable(value):
-                found[full] = {"kind": "callable"}
-            elif _plain(value):
-                found[full] = {"kind": "data", "value": canon(value, Handles())}
-            else:
-                found[full] = {"kind": "object"}
+            found[full] = _describe_value(value)
+            if isinstance(value, types.ModuleType) and depth < SURFACE_DEPTH:
+                walk(value, full + ".", depth + 1)
 
     walk(module, "", 0)
+    return found
+
+
+def lookup_surface(module, names) -> dict:
+    """Describe exactly the names the original has, in the port.
+
+    Not by walking the port: its compiled objects need not carry the original's module
+    names, so the walk's test for names imported from other libraries dropped
+    pytimeparse's ``timeparse`` submodule, made with the bare name ``"timeparse"``, and
+    reported names the port has as missing.
+    """
+    found = {}
+    for full in names:
+        value = module
+        try:
+            for part in full.split("."):
+                value = getattr(value, part)
+        except BaseException:
+            continue
+        found[full] = _describe_value(value)
     return found
 
 
@@ -728,7 +792,10 @@ def main() -> int:
             outcome = run_benchmark(request, module, handles)
         elif request["op"] == "surface":
             try:
-                outcome = {"kind": "surface", "names": describe_surface(module, options.module.split(".")[0])}
+                names = request.get("names")
+                described = (lookup_surface(module, names) if names is not None
+                             else describe_surface(module, options.module.split(".")[0]))
+                outcome = {"kind": "surface", "names": described}
             except BaseException as exc:
                 outcome = _describe_exception(exc)
         else:
