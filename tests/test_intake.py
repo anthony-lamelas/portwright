@@ -243,7 +243,7 @@ def test_extract_api_follows_a_package_that_rebinds_a_submodule_name(tmp_path):
     (parser / "__init__.py").write_text("from .isoparser import isoparse, isoparser\nfrom .other import helper as other\n")
     (parser / "isoparser.py").write_text(
         "class isoparser:\n    def isoparse(self, s):\n        pass\n    def parse_isodate(self, s):\n        pass\n\n"
-        "def stray():\n    pass\n\nisoparse = isoparser().isoparse\n"
+        "def stray():\n    pass\n\nisoparse = isoparser().isoparse\n__all__ = ['isoparse', 'isoparser']\n"
     )
     (parser / "other.py").write_text("def helper():\n    pass\n")
     api = set(extract_api(tmp_path))

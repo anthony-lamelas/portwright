@@ -92,11 +92,9 @@ def extract_api(package_dir: str | Path) -> list[str]:
             # The package binds the submodule's name to one of its objects, so
             # ``pkg.sub.x`` reaches that object's attributes, not the module's.
             hidden = prefix + "." + shadow
-            for name in found - before:
-                if name.startswith(prefix + "."):
-                    found.discard(name)
-                    if name == hidden or name.startswith(hidden + "."):
-                        found.add(prefix + name[len(hidden):])
+            listed = {name for name in found - before if name.startswith(prefix + ".")}
+            found -= listed
+            found |= {prefix + name[len(hidden):] for name in listed if name == hidden or name.startswith(hidden + ".")}
     found.update(_renamed_at_root(package_dir, found))
     return sorted(found)
 
