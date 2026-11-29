@@ -110,7 +110,7 @@ def command_run(options) -> int:
         print(f"Stopped {leftover} agent containers left by an earlier run.", flush=True)
     # Every agent and gate container watches this file and ends itself once it stops
     # changing, so even SIGKILL can't leave containers running for long.
-    heartbeat = resources.Heartbeat(Path(config.run_dir) / "build" / "heartbeat" / "beat")
+    heartbeat = resources.fresh_heartbeat(Path(config.run_dir) / "build" / "heartbeat")
     heartbeat.start()
     # Turn SIGTERM into an exit so the cleanup below runs. SIGKILL can't be caught;
     # the heartbeat, the containers' own time limit and the startup cleanup cover that case.
