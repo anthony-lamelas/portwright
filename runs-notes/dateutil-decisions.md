@@ -164,3 +164,9 @@ image was intact. The run resumed from checks at 16:25 UTC.
   The pattern: no restarts while a background watcher ran (18:36–20:36). Each restart came in an idle
   hour after that, so the container is probably reclaimed when the session is idle. Fallback checks
   are now every 20 minutes.
+- 23:10–23:32 UTC: a fourth restart, within 20 minutes, so idleness doesn't explain it. `uptime`
+  showed 0 minutes, so the whole VM rebooted. It has 16 GB, 4 CPUs and no swap. All four restarts since
+  20:36 came in the port phase, with two agents (4.7 GB cap each) plus gate containers (4 GB) and Rust
+  builds. Memory pressure is the suspect, but there's no evidence yet. I resumed at 23:33 with a sampler
+  writing `runs/dateutil/build/memlog.txt` every 15 s. If the log shows memory running out before a
+  reboot, the next step is to lower concurrency (`--max-agents 1`) and record that as a decision.
