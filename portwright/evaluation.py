@@ -48,6 +48,7 @@ class Verification:
     passed: bool
     gates: list[GateResult]
     site: str | None = None
+    samples: list = field(default_factory=list)  # matched calls from the differential
 
     def for_agent(self) -> str:
         """Short failure text. Full logs stay on disk so agents' context stays small."""
@@ -97,6 +98,7 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
     }
     details = {
         "divergences": blocking,
+        "samples": run.samples,
         "all_divergences": len(run.divergences),
         "approved_seen": sorted(signature for signature, entry in run.divergences.items() if is_approved(signature, entry, approved)),
         # Older approvals name no argument kinds, so they cover more than one kind of call.
@@ -197,13 +199,15 @@ def verify(
     if unpacked:
         gates.append(GateResult("build", False, "the built package holds more than the compiled module", {"problems": unpacked}))
         return Verification(False, gates)
-    if not done(differential_for(project, site_text, apis=apis, seed=seed, max_examples=max_examples)):
+    differential = differential_for(project, site_text, apis=apis, seed=seed, max_examples=max_examples)
+    samples = differential.details.pop("samples", [])  # too big to keep in the run's state
+    if not done(differential):
         return Verification(False, gates, site_text)
     if upstream:
         candidate = {**project.reference, "path": site_text}
         if not done(upstream_gate(project.tests_visible, project.reference, candidate)):
             return Verification(False, gates, site_text)
-    return Verification(True, gates, site_text)
+    return Verification(True, gates, site_text, samples)
 
 
 def add_regressions(checks: str | Path, divergences: dict) -> int:

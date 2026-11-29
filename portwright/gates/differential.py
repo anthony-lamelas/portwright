@@ -29,6 +29,7 @@ class CheckRun:
     divergences: dict = field(default_factory=dict)
     failures: list = field(default_factory=list)
     output: str = ""
+    samples: list = field(default_factory=list)  # matched calls, for plain_replay
 
 
 def run_checks(
@@ -111,6 +112,7 @@ def run_checks(
             divergences=data["divergences"],
             failures=data["failures"],
             output=output,
+            samples=data.get("samples", []),
         )
 
 

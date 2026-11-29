@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import random
 import select
 import subprocess
 import sys
@@ -20,6 +21,8 @@ SUMMARY_LIMIT = 500
 # Subclass and round-trip probes per API and session: enough to see the behavior, few
 # enough not to slow the checks.
 PROBE_LIMIT = 5
+# Matched calls kept for replay outside the comparison (portwright.gates.plain_replay).
+SAMPLE_LIMIT = 100
 
 
 class WorkerStartError(RuntimeError):
@@ -355,6 +358,10 @@ class Session:
         # call after it went unchecked.
         self.approved = frozenset(approved)
         self.probes_left: dict[str, int] = {}
+        # A uniform sample of matched top-level calls and the original's outcomes.
+        self.samples: list[dict] = []
+        self._seen_calls = 0
+        self._sampler = random.Random(0)
 
     def start(self) -> None:
         self.reference.start()
@@ -419,6 +426,9 @@ class Session:
             self._record_divergence(api, args, kwargs, left, right, difference)
         elif base.get("op") == "call" and left.get("kind") == right.get("kind") == "returned":
             self._probe(api, base, handles, args, kwargs, left, right)
+        if not difference and not probe and base.get("op") == "call" and handles == (None, None) \
+                and left.get("kind") in ("returned", "raised"):
+            self._sample(api, args, kwargs, left)
         if left.get("kind") == "raised":
             return None
         if self.reference.generation != reference_generation or self.candidate.generation != candidate_generation:
@@ -428,6 +438,22 @@ class Session:
             name = value.get("class") or api
             return Pair(self, name, value["handle"], right["value"]["handle"])
         return value
+
+    def _sample(self, api, args, kwargs, outcome) -> None:
+        """Keep a reservoir sample of matched calls for replay outside the comparison."""
+        try:
+            entry = {"target": api, "args": [wire.encode(item) for item in args],
+                     "kwargs": {key: wire.encode(item) for key, item in kwargs.items()},
+                     "outcome": strip_handles(outcome)}
+        except TypeError:
+            return  # inputs such as stored objects can't be replayed alone
+        self._seen_calls += 1
+        if len(self.samples) < SAMPLE_LIMIT:
+            self.samples.append(entry)
+        else:
+            slot = self._sampler.randrange(self._seen_calls)
+            if slot < SAMPLE_LIMIT:
+                self.samples[slot] = entry
 
     def _take_probe(self, label: str) -> bool:
         left = self.probes_left.setdefault(label, PROBE_LIMIT)

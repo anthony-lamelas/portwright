@@ -132,6 +132,7 @@ def run(
     env: dict[str, str] | None = None,
     timeout: float = 1800.0,
     port: PortHost | None = None,
+    harness: bool = True,
 ) -> subprocess.CompletedProcess:
     """Run ``command`` like ``subprocess.run(..., capture_output=True, text=True)``.
 
@@ -174,7 +175,10 @@ def run(
         mounts[Path(path).resolve()] = "ro"
     for path in (*write, cwd):
         mounts[Path(path).resolve()] = "rw"
-    mounts.setdefault(REPO_ROOT, "ro")
+    if harness:
+        # Without it (a port's plain replay), the repository, and the originals in its
+        # runs/, aren't visible at all.
+        mounts.setdefault(REPO_ROOT, "ro")
     for path, mode in mounts.items():
         docker += _mount(path, mode)
     sockets = None
@@ -182,11 +186,18 @@ def run(
         sockets = Path(scratch_root()) / f"sock-{uuid.uuid4().hex[:8]}"
         sockets.mkdir()
         docker += ["-v", f"{sockets}:{PORT_SOCKET_DIR}:rw"]
-    heartbeat_mount, heartbeat = resources.watchdog_mounts()
+    if harness:
+        heartbeat_mount, heartbeat = resources.watchdog_mounts()
+        watchdog = None
+    else:  # the watchdog and heartbeat alone, as in a port's own container (PortHost)
+        heartbeat_mount, heartbeat = resources.watchdog_mounts("/portwright-heartbeat")
+        watchdog = "/portwright-compare/sandbox_watchdog.py"
+        if heartbeat:
+            heartbeat_mount += ["-v", f"{resources.WATCHDOG_SCRIPT}:{watchdog}:ro"]
     docker += heartbeat_mount
     # The timeout runs inside the container, so a killed orchestrator can't leave one
     # behind for long; the watchdog ends it sooner, once the heartbeat stops.
-    inner = resources.watched(["timeout", "-k", str(KILL_GRACE_SECONDS), str(int(timeout)), *command], heartbeat)
+    inner = resources.watched(["timeout", "-k", str(KILL_GRACE_SECONDS), str(int(timeout)), *command], heartbeat, watchdog)
     port_name = f"{name}-port"
     try:
         # The whole machine's gate containers share one pool (open item V).

@@ -55,7 +55,8 @@ def pytest_sessionfinish(session, exitstatus) -> None:
         _failures.append({"test": "portwright: public names", "text": "\n".join(problems)[-FAILURE_TEXT_LIMIT:]})
         session.exitstatus = 1
     active.close()
-    results = {"exit_status": int(session.exitstatus), "stats": active.stats, "divergences": active.divergences, "failures": _failures}
+    results = {"exit_status": int(session.exitstatus), "stats": active.stats, "divergences": active.divergences,
+               "failures": _failures, "samples": active.samples}
     try:
         text = json.dumps(results)
     except RecursionError:

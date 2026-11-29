@@ -24,6 +24,7 @@ from portwright.gates.fuzz import fuzz_gate
 from portwright.gates.integrity import hash_tree
 from portwright.gates.license import is_permissive, license_files
 from portwright.gates.mutation import mutation_gate
+from portwright.gates.plain_replay import plain_replay_gate
 from portwright.gates.rust_quality import count_rust_lines, count_rust_lines_file
 from portwright.gates.upstream_tests import absolutize_package_imports, strip_holdouts, upstream_gate
 from portwright.intake import write_build_time_files
@@ -1459,6 +1460,9 @@ class Porter:
         finished = not state["stopped"]
         if finished:
             verdict = self._verify_main()
+            if verdict.site:
+                # A sample of matched calls again, where nothing shows the port it's compared (open item AD).
+                self._record(plain_replay_gate(verdict.site, self.config.module, verdict.samples))
             self._record(self._holdout_gate(), "holdout_tests")
             if self.config.dependents:
                 self._record(self._drop_in_gate())
