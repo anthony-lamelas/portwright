@@ -1,0 +1,43 @@
+[
+ {
+  "target": "parse",
+  "args": [
+   {
+    "t": "none"
+   },
+   {
+    "t": "str",
+    "v": "seconds"
+   }
+  ],
+  "kwargs": {}
+ },
+ {
+  "target": "parse",
+  "args": [
+   {
+    "t": "str",
+    "v": ""
+   },
+   {
+    "t": "python",
+    "v": "type('R',(),{'__eq__':lambda s,o:(_ for _ in ()).throw(RuntimeError('eq'))})()"
+   }
+  ],
+  "kwargs": {}
+ },
+ {
+  "target": "parse",
+  "args": [
+   {
+    "t": "bytes",
+    "v": "3173"
+   },
+   {
+    "t": "str",
+    "v": "seconds"
+   }
+  ],
+  "kwargs": {}
+ }
+]

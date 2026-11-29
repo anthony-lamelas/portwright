@@ -1,0 +1,18 @@
+[package]
+name = "pytimeparse-port-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Experimental, unofficial Rust port of pytimeparse."
+
+[dependencies]
+pc-re-port-core = { path = "../../vendor/pc_re" }
+num-bigint = "0.4"
+
+[dev-dependencies]
+criterion = "0.5"
+
+[[bench]]
+name = "parse"
+harness = false

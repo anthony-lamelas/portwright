@@ -1,0 +1,6 @@
+[{"name":"simple","target":"parse","args":["1m24s"],"kwargs":{}},
+{"name":"full","target":"parse","args":["1 week, 2 days, 3 hours, 4 minutes, 5.5 seconds"],"kwargs":{}},
+{"name":"clock","target":"parse","args":["1-02:03:04.5"],"kwargs":{}},
+{"name":"minutes_gran","target":"timeparse.timeparse","args":["1:30"],"kwargs":{"granularity":"minutes"}},
+{"name":"decimal","target":"parse","args":["4.1m 2.5h"],"kwargs":{}},
+{"name":"invalid","target":"parse","args":["not a time at all"],"kwargs":{}}]

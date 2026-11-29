@@ -1,0 +1,26 @@
+[package]
+name = "pytimeparse-port-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+pytimeparse-port-core = { path = "../crates/pytimeparse-port-core" }
+
+[workspace]
+
+[[bin]]
+name = "parse_str"
+path = "fuzz_targets/parse_str.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "parse_codepoints"
+path = "fuzz_targets/parse_codepoints.rs"
+test = false
+doc = false

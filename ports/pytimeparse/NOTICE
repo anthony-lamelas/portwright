@@ -1,0 +1,3 @@
+This is an experimental, unofficial Rust port of pytimeparse (https://github.com/wroberts/pytimeparse), at commit 549b3ace169a9d5434e9efc34565e02bd79b042f.
+It isn't affiliated with or endorsed by the original authors.
+The original's license is in LICENSE.upstream.
