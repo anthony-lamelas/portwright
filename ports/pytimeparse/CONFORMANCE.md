@@ -9,6 +9,10 @@
 
 This report shows the port matched the original on the inputs tested. It doesn't prove the two are equivalent.
 
+## Re-checked since this report (by hand, not a new run)
+
+- **Re-gated with the gates of 2026-11-29** (`tools/recheck.py`: integrity, Rust quality, license, build and the differential, now with the public-names comparison and the subclass and round-trip probes, harness issues #93 and #101; CPython 3.12.14, seed 20261101, 150 examples). Integrity, Rust quality, license and build pass, and every call matches. Five module constants of `timeparse` are missing: `COMPILED_SIGN`, `COMPILED_TIMEFORMATS`, `MULTIPLIERS`, `OPT` and `OPTSEP` (the compiled patterns and helpers the original builds its regexes from). None approved.
+
 ## Gates
 | Gate | Result | Detail |
 | --- | --- | --- |

@@ -20,6 +20,7 @@ In the toolchain image (CPython 3.12.14, seed 20261101, 150 examples), after the
 
 Afterwards, in the toolchain image (seed 20261101, 150 examples), the integrity, Rust quality, license, build, differential (no differences across 70,884 calls) and upstream tests (113 of 115) gates pass. All 16 dependent tests now pass, and none fails that passed with the original. The canary, coverage, fuzz, mutation and benchmark gates were not rerun.
 
+- **Re-gated with the gates of 2026-11-29** (`tools/recheck.py`: integrity, Rust quality, license, build and the differential, now with the public-names comparison and the subclass and round-trip probes, harness issues #93 and #101; CPython 3.12.14, seed 20261101, 150 examples). Integrity, Rust quality, license and build pass. The differential finds 19 kinds of difference, none approved, all from the new checks: `Match`, `Result`, `ResultIterator`, `FixedTzOffset`, `convert_first` and `int_convert` are built in `__new__` with no `__init__`, so a subclass that changes their arguments raises where the original's works (as `Parser` did before its fix); a returned `Match` can't be deep-copied; and `REGEX_SAFETY` and `dt_format_symbols_re` are missing. Fixing these needs a new run or bindings work, not a one-line change.
 
 ## Gates
 | Gate | Result | Detail |

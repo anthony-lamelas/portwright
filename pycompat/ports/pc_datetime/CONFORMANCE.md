@@ -25,6 +25,7 @@ This port was built against the shim before its domain checks (#55), and was bro
 - **Rust mutation re-run** with the harness's gate (sample 40, seed 20262101): the checks caught 24 of 30 viable mutants. Of the six misses, four can't change any output; `checks/test_mutation_gaps.py` catches the other two (ISO times mixing `1230:45` styles, and text after a lone surrogate in `strptime`), confirmed by building each mutant (harness issue #90). With those, 26 of 30.
 - **Re-checked again** with the port's workers in their own container under the guard (#88): no differences across 17,911 calls, and all 37 shim tests pass.
 - The gate table and planted-bug figures below are from the original run. Fuzzing was re-run for 30 s per target, with no crashes in 34 targets.
+- **Re-gated with the gates of 2026-11-29** (`tools/recheck.py`: integrity, Rust quality, license, build and the differential, now with the public-names comparison and the subclass and round-trip probes, harness issues #93 and #101; CPython 3.12.14, seed 20261101, 150 examples). Every gate passes: no differences across 17,911 calls.
 
 ## Gates
 | Gate | Result | Detail |
