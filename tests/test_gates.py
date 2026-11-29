@@ -295,3 +295,12 @@ def test_a_person_can_withdraw_an_approval(tmp_path):
     assert porter.run_state.read()["approved_differences"] == ["g outcome.kind"]
     with pytest.raises(SystemExit, match="isn't approved"):
         main(["approve", "--run-dir", run_dir, "--remove", "f outcome.args.v[0].v"])
+
+
+def test_an_api_that_always_raises_not_implemented_is_not_rarely_returning():
+    from portwright.gates.differential import _reach_problems
+    stub = {"calls": 30, "returned": 0, "raised": {"NotImplementedError": 30}, "timeout": 0, "crashed": 0}
+    mixed = {"calls": 30, "returned": 0, "raised": {"NotImplementedError": 20, "TypeError": 10}, "timeout": 0, "crashed": 0}
+    reach = _reach_problems({"f.stub": stub, "f.mixed": mixed}, ["f.stub", "f.mixed"])
+    assert "f.stub" not in reach["rarely_returned"]
+    assert "f.mixed" in reach["rarely_returned"]

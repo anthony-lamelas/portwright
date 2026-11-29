@@ -121,11 +121,25 @@ def is_built_port(path: str | Path) -> bool:
     return any(Path(path).rglob("*.so")) or any(Path(path).rglob("*.pyd"))
 
 
+def _stub_in_original(counts: dict) -> bool:
+    """Whether every call raised NotImplementedError, as a stub in the original does.
+
+    sqlparse's ``RightMarginFilter.process`` is ``raise NotImplementedError`` whatever
+    it's given, so no checks can make it return, and the reach rule spent every checks
+    round on it and stopped the run (#110). Raising the same is all a port can match.
+    """
+    raised = counts.get("raised") or {}
+    return (counts.get("calls", 0) > 0 and counts.get("returned", 0) == 0
+            and set(raised) == {"NotImplementedError"} and raised["NotImplementedError"] == counts["calls"])
+
+
 def _reach_problems(stats: dict, api: list[str] | None) -> dict:
     """Find APIs the checks never call, or call only with inputs that fail."""
     never_called = sorted(set(api or []) - set(stats))
     never_returned = {}
     for name, counts in sorted(stats.items()):
+        if _stub_in_original(counts):
+            continue
         ratio = counts["returned"] / counts["calls"]
         if ratio < MIN_RETURN_RATIO:
             never_returned[name] = {
