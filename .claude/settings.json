@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(as-porter .venv/bin/python -m portwright.cli decide:*)",
+      "Bash(as-porter .venv/bin/python -m portwright.cli approve:*)",
+      "Bash(as-porter .venv/bin/python -m portwright.cli grant:*)"
+    ]
+  }
+}
