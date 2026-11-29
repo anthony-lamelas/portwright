@@ -155,3 +155,8 @@ image was intact. The run resumed from checks at 16:25 UTC.
 - Fix: each start deletes earlier heartbeat files and writes its own. The test is in
   `tests/test_resources.py`. Operator note: stop the run with
   `kill -TERM <python pid>`, not `pkill -f`.
+- 21:06 UTC: easter merged, the first task under the module fix.
+- About 21:10–22:08 UTC: the container restarted again, taking dockerd and the run with it. The run
+  died during session 15 (tz_core-a1). The 22:08 fallback check found it, ran `portwright-start-docker`
+  (the image was intact) and resumed with no `--redo`. relativedelta-a3 and tz_core-a1 restarted as
+  sessions 16 and 17.
