@@ -113,6 +113,12 @@ class Config:
     # Review the library for inputs that reach behavior outside its own code before the
     # checks phase. Always on for shims (strict_bindings); any run can ask for it.
     domain_review: bool = False
+    # Standard answers to questions every run raised (portwright/default_rulings.md).
+    # They go into every prompt, below a person's own rulings, which override them.
+    default_rulings: bool = True
+
+
+DEFAULT_RULINGS = Path(__file__).with_name("default_rulings.md")
 
 
 class Porter:
@@ -278,6 +284,14 @@ class Porter:
             str(out): "/work/out",
             **mounts,
         }
+        if self.config.default_rulings:
+            # Questions every run asked a person (Unicode digits, the int digit limit,
+            # the decimal context, wrong-type messages). Settling them up front keeps
+            # the domain review and debuggers from stopping the run for them.
+            prompt += (
+                "\n\nDefault rulings, which apply unless a person's decision below says otherwise:\n"
+                + DEFAULT_RULINGS.read_text(encoding="utf-8").strip()
+            )
         human = self.paths.control / "human_decisions.md"
         if human.exists() and human.read_text(encoding="utf-8").strip():
             # A person's rulings go into every prompt. Agents treated a note in
@@ -395,7 +409,11 @@ class Porter:
         holdouts = strip_holdouts(self.paths.tests_full, self.paths.tests_visible, seed=config.seed, fraction=config.holdout_fraction)
         atomic_write(self.paths.control / "holdout_tests.json", json.dumps(holdouts, indent=1))
         api = extract_api(destination if package.is_dir() else self.paths.upstream_src)
-        atomic_write(self.paths.public / "manifest.json", json.dumps({"api": api, "module": config.module, "commit": commit, "url": config.url}, indent=1))
+        surface = self._original_surface()
+        # Every public name the port must provide, known before the planner freezes the
+        # bindings: pytimeparse's run had to stop for a person to unfreeze them (#93).
+        atomic_write(self.paths.public / "manifest.json", json.dumps(
+            {"api": api, "surface": surface, "module": config.module, "commit": commit, "url": config.url}, indent=1))
         baseline = upstream_gate(self.paths.tests_full, self.reference, self.reference, name="upstream_baseline")
         self._record(baseline)
         if not baseline.passed:
@@ -412,6 +430,52 @@ class Porter:
             init_repo(self.paths.port)
         self.run_state.update(lambda d: d.update(commit=commit, holdout_count=len(holdouts)))
         self._log(f"  {len(api)} public APIs, {len(holdouts)} tests held back, commit {commit[:9]}")
+
+    def _original_surface(self) -> dict:
+        """The original's public names and kinds, as every comparison will require them."""
+        from portwright.compare.session import Side, Worker
+
+        worker = Worker(Side(**self.reference), timeout=60)
+        try:
+            worker.start()
+            reply = worker.request({"op": "surface"})
+        except Exception as error:  # the baseline gate reports an original that won't import
+            self._log(f"  couldn't list the original's public names: {error}")
+            return {}
+        finally:
+            worker.close()
+        return reply.get("names", {}) if reply.get("kind") == "surface" else {}
+
+    def _grant_routine(self, requests: list[str], failure: str) -> list[str]:
+        """Grant a request to unfreeze bindings when it only adds missing public names.
+
+        Agents freeze the bindings early; when the surface comparison then finds public
+        names missing, adding them is routine, and stopping the run for a person, as
+        pytimeparse's did, only costs time. Anything else still goes to a person.
+        Returns the files unfrozen, or none.
+        """
+        if not re.search(r"surface \S+ missing", failure):
+            return []
+        shared = self.run_state.read().get("shared", {})
+        bindings = f"crates/{self.py_crate}/"
+        names = set()
+        for text in requests:
+            try:
+                request = json.loads(text)
+            except ValueError:
+                return []
+            name = str(request.get("name", ""))
+            if request.get("type") != "shared_change" or not name.startswith(bindings) or name not in shared:
+                return []
+            names.add(name)
+        if not names:
+            return []
+        self.run_state.update(lambda data: [data["shared"].pop(name, None) for name in names])
+        with (self.paths.control / "human_decisions.md").open("a", encoding="utf-8") as handle:
+            handle.write(f"- Granted by the harness (routine, for a person to review): you may now change {', '.join(sorted(names))}, "
+                         "to add the public names the surface comparison reports missing.\n")
+        self._log(f"  granted {', '.join(sorted(names))}: the request only adds missing public names")
+        return sorted(names)
 
     def _written_canaries(self):
         return load_written_canaries(self.paths.control / "canaries", f"{Path(self.config.package_path).name}/__init__.py")
@@ -918,6 +982,12 @@ class Porter:
         self._log(f"  rejected {task_id}: {merged.reason}")
         text = merged.detail if merged.reason == "gate" else f"Your work conflicts with work merged since you started:\n{merged.detail}"
         if merged.reason == "gate" and self._shared_change_attempts(task_id) >= 2:
+            folder = self.paths.control / "requests"
+            filed = sorted(folder.glob(f"done-{task_id}-a*.json"))
+            if self._grant_routine([path.read_text(encoding="utf-8", errors="replace") for path in filed], text):
+                for path in filed:  # answered, so they no longer count toward blocking
+                    path.rename(folder / ("granted-" + path.name[len("done-"):]))
+                return RETRY, f"{text}\nThe frozen bindings are unfrozen for this: add the missing public names.\n{notes}"
             # Two attempts agree the fix needs a frozen file changed. More porting
             # can't get past that, and only a person can grant it.
             self._drop_target(task_id)
@@ -1023,7 +1093,11 @@ class Porter:
                 rejection = merged.detail[-4000:]
                 self._log(f"  rejected {task}: {merged.reason}\n{rejection[-1500:]}")
                 asked = self._rounds_asking_a_person(name, ignore=earlier_requests)
-                if len(asked) >= 2:
+                if len(asked) >= 2 and self._grant_routine(asked, rejection):
+                    # Answered, so these rounds' requests no longer count toward stopping.
+                    earlier_requests |= {path.name for path in (self.paths.control / "requests").glob("*.json")}
+                    rejection += "\nThe frozen bindings are unfrozen for this: add the missing public names."
+                elif len(asked) >= 2:
                     # Two debuggers agree only a person can unblock this. isodate's run spent
                     # five rounds filing the same sys.modules request (#65).
                     raise RunStopped(

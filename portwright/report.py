@@ -126,6 +126,9 @@ def build_markdown(paths, config, state: dict, tasks: dict, speed: dict, native:
     if rulings.exists() and rulings.read_text(encoding="utf-8").strip():
         parts.append("## Rulings by a person\nAgents had to follow these. Some accept differences that the list above doesn't show.\n\n"
                      + rulings.read_text(encoding="utf-8").strip())
+    if getattr(config, "default_rulings", False):
+        parts.append("## Default rulings\nEvery run applies these unless a person ruled otherwise, so some "
+                     "differences they allow aren't listed above.\n\n" + Path(__file__).with_name("default_rulings.md").read_text(encoding="utf-8").strip())
     domain = paths.control / "domain_review.json"
     if domain.exists() and state.get("domain_review_accepted"):
         try:

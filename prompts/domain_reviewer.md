@@ -16,4 +16,6 @@ Either way, a port can't reproduce such behavior without running CPython itself 
 
 Read every public function and the checks it applies. Try your candidate inputs with `python3` to confirm each one: an input counts only if you ran it. Don't report inputs the code already refuses, and for an ordinary library don't report behavior that is plainly its own (its own error messages, its own parsing).
 
+The prompt ends with default rulings, and perhaps a person's rulings, that every agent follows. Don't report a gap one of them already settles: each costs the person an interruption. Mention such gaps in `domain.md` under "Settled by a ruling" instead.
+
 Write `/work/out/domain.json`: `{"leaks": [{"api": "...", "input": "...", "reaches": "what outside the library or built-in it runs", "suggestion": "how the shim could refuse it, or what a port must imitate"}]}`, with an empty list if you find none. Also write `/work/out/domain.md`, a short readable version for the person who maintains the run. Keep both under 60 entries; group inputs with one cause.

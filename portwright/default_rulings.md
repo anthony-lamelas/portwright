@@ -1,0 +1,7 @@
+- Unicode digits and whitespace: match the original. `\d`, `\s`, `int()`, `float()` and `Decimal()` accept what CPython accepts in str patterns and conversions, including non-ASCII digits and mixed scripts.
+- Case folding: match the original. `re.IGNORECASE`, `str.lower()` and friends use CPython's Unicode rules, so `'ſ'` matches `'s'` and `'ı'`/`'İ'` match `'i'` where CPython says so.
+- Integers over 4,300 digits: match CPython's default `sys.int_info.default_max_str_digits` only. Converting a longer number between str and int raises `ValueError` with CPython's message; ignore limits a process changed with `sys.set_int_max_str_digits` or `PYTHONINTMAXSTRDIGITS`.
+- Floats and decimals: match the original under the default `decimal` context only (28 digits, `ROUND_HALF_EVEN`). Float overflow gives `inf` where CPython's does, and float sums keep the original's order. Ignore a caller-changed decimal context.
+- Recursion: match CPython's default recursion limit (1000) only; ignore `sys.setrecursionlimit`.
+- Input of the wrong type: raise the exception type the original raises. Match its message too when it is the library's own text; when it comes from CPython's internals (a `re` function given bytes, `len()` of an int), match CPython's message for the same call.
+- Callers' objects: when the original calls a caller object's `__eq__`, `__hash__`, `__str__` or `__repr__`, the port must call it for the same purpose and propagate what it raises, but the number of calls may differ.

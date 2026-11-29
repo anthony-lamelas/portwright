@@ -54,6 +54,7 @@ def _load_or_create_config(options) -> Config:
             vendor=dict(item.split("=", 1) for item in options.vendor or []),
             strict_bindings=options.strict_bindings,
             domain_review=getattr(options, "domain_review", False),
+            default_rulings=not getattr(options, "no_default_rulings", False),
             seed_crates={name: str(Path(path).resolve()) for name, path in (item.split("=", 1) for item in options.seed or [])},
         )
         config.vendor = {name: str(Path(path).resolve()) for name, path in config.vendor.items()}
@@ -260,6 +261,8 @@ def main(argv=None) -> int:
                      help="for ports of Python's built-ins: the PyO3 layer can't call into Python")
     run.add_argument("--domain-review", action="store_true",
                      help="before the checks, have a reviewer list inputs that reach behavior outside the library's own code (always on with --strict-bindings)")
+    run.add_argument("--no-default-rulings", action="store_true",
+                     help="start a run without portwright/default_rulings.md in agents' prompts")
     run.add_argument("--max-agents", type=int)
     run.add_argument("--model")
     run.add_argument("--wait", action="store_true", help="wait out usage limits instead of pausing")
