@@ -193,11 +193,39 @@ class _Crate:
         self.build_script = isinstance(build, str) or (build is not False and (path.parent / "build.rs").is_file())
 
 
-def _manifest_problems(workspace: Path, relative: Path, manifest: dict) -> list[str]:
+def _is_strict_patch(relative: Path, manifest: dict) -> bool:
+    """The one override allowed: the root manifest pointing PyO3 at the strict build."""
+    from portwright.scaffold import STRICT_PYO3_PATH
+
+    return relative == Path("Cargo.toml") and manifest.get("patch") == {"crates-io": {"pyo3": {"path": STRICT_PYO3_PATH}}}
+
+
+def _strict_pyo3_problems(workspace: Path) -> list[str]:
+    """Strict bindings must build against the harness's PyO3 (open item AB)."""
+    from portwright.scaffold import STRICT_PYO3_PATH, STRICT_PYO3_VERSION
+
+    try:
+        manifest = tomllib.loads((workspace / "Cargo.toml").read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        manifest = {}
+    if not _is_strict_patch(Path("Cargo.toml"), manifest):
+        return [f"Cargo.toml: strict bindings must build against the harness's PyO3: "
+                f"[patch.crates-io] pyo3 = {{ path = \"{STRICT_PYO3_PATH}\" }}"]
+    lock = workspace / "Cargo.lock"
+    if lock.is_file():
+        text = lock.read_text(encoding="utf-8", errors="replace")
+        entry = re.search(r'\[\[package\]\]\nname = "pyo3"\nversion = "([^"]+)"\n(source = )?', text)
+        if entry and (entry.group(2) or entry.group(1) != STRICT_PYO3_VERSION):
+            return [f"Cargo.lock: pyo3 {entry.group(1)} isn't the harness's strict PyO3 {STRICT_PYO3_VERSION}; "
+                    f"keep pyo3 at ={STRICT_PYO3_VERSION}"]
+    return []
+
+
+def _manifest_problems(workspace: Path, relative: Path, manifest: dict, strict: bool = False) -> list[str]:
     """Dependencies that come from somewhere other than crates.io or the port itself."""
     problems = []
     for key in ("patch", "replace"):
-        if key in manifest:
+        if key in manifest and not (key == "patch" and strict and _is_strict_patch(relative, manifest)):
             problems.append(f"{relative}: [{key}] overrides dependencies, which isn't allowed")
     if "maturin" in manifest.get("package", {}).get("metadata", {}):
         problems.append(f"{relative}: [package.metadata.maturin] changes what the wheel holds, which isn't allowed")
@@ -338,6 +366,7 @@ def integrity_gate(
     approved_crates: set[str] | None = None,
     strict_bindings: bool = False,
     bindings_dir: str | None = None,
+    strict_pyo3: bool = False,
 ) -> GateResult:
     """Fail on any sign the port depends on Python logic instead of implementing it.
 
@@ -346,6 +375,8 @@ def integrity_gate(
     raise exceptions: no Python imports and no calls into Python objects. Ports of
     Python's built-ins need this, or the bindings could hand the work back to CPython.
     ``bindings_dir`` is the PyO3 crate maturin builds; its pyproject.toml is checked.
+    With ``strict_pyo3`` (strict runs started since open item AB), the workspace must
+    build against the harness's patched PyO3, and that patch is the one override allowed.
     """
     workspace = Path(workspace)
     root = workspace.resolve()
@@ -353,6 +384,8 @@ def integrity_gate(
     allowed_crates = APPROVED_CRATES | (approved_crates or set())
 
     problems += _unreadable(workspace)
+    if strict_pyo3:
+        problems += _strict_pyo3_problems(workspace)
     for path in _files(workspace, ".py"):
         problems.append(f"{path.relative_to(workspace)}: Python source isn't allowed in a port")
     for path in _walk(workspace):
@@ -378,7 +411,7 @@ def integrity_gate(
         except tomllib.TOMLDecodeError as error:
             problems.append(f"{relative}: invalid TOML: {error}")
             continue
-        problems += _manifest_problems(workspace, relative, manifest)
+        problems += _manifest_problems(workspace, relative, manifest, strict_pyo3)
         dependencies = _dependencies(manifest)
         for crate in sorted(dependencies - allowed_crates):
             problems.append(f"{relative}: crate {crate} isn't approved")

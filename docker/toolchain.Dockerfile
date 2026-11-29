@@ -49,4 +49,13 @@ RUN for v in 3.11 3.13; do \
       && "python$v" -c "import hypothesis, pytest"; \
     done
 
+# PyO3 for strict bindings: Display and Debug of Python objects write only the type's
+# name, never running CPython's str() or repr() (open item AB). Strict ports patch
+# pyo3 to this path; its version must match their Cargo.lock.
+COPY strict_pyo3.py /opt/strict_pyo3.py
+RUN curl -sSfL https://static.crates.io/crates/pyo3/0.29.3/download | tar xz -C /opt \
+    && mv /opt/pyo3-0.29.3 /opt/pyo3-strict \
+    && python3 /opt/strict_pyo3.py /opt/pyo3-strict \
+    && chmod -R a+rX /opt/pyo3-strict
+
 WORKDIR /work

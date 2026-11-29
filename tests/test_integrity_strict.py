@@ -437,3 +437,49 @@ def test_maturins_reexport_is_recognised_by_structure_not_exact_text():
         "exec('1')",
     ):
         assert not _is_maturin_reexport(text, m), text
+
+
+def _with_strict_pyo3(port):
+    from portwright.scaffold import STRICT_PATCH, STRICT_PYO3_VERSION
+
+    manifest = port / "Cargo.toml"
+    manifest.write_text(manifest.read_text() + STRICT_PATCH)
+    lock = port / "Cargo.lock"
+    lock.write_text(lock.read_text().replace(
+        f'name = "pyo3"\nversion = "{STRICT_PYO3_VERSION}"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n',
+        f'name = "pyo3"\nversion = "{STRICT_PYO3_VERSION}"\n'))
+    return port
+
+
+def test_new_strict_ports_must_build_against_the_strict_pyo3(tmp_path):
+    """Display on a Python object ran CPython's str() past the scan (open item AB)."""
+    port = make_port(tmp_path)
+    result = check(port, strict_pyo3=True)
+    assert any("harness's PyO3" in problem for problem in result.details["problems"])
+    assert check(_with_strict_pyo3(port), strict_pyo3=True).passed
+
+
+def test_the_strict_pyo3_patch_is_the_only_override_allowed(tmp_path):
+    port = _with_strict_pyo3(make_port(tmp_path))
+    assert any("[patch] overrides" in problem for problem in check(port).details["problems"]), \
+        "without strict_pyo3 the patch is refused like any other"
+    manifest = port / "Cargo.toml"
+    manifest.write_text(manifest.read_text().replace("/opt/pyo3-strict", "/tmp/my-pyo3"))
+    assert not check(port, strict_pyo3=True).passed
+
+
+def test_a_strict_port_must_keep_the_strict_pyo3_version(tmp_path):
+    port = _with_strict_pyo3(make_port(tmp_path))
+    lock = port / "Cargo.lock"
+    lock.write_text(lock.read_text().replace('name = "pyo3"\nversion = "0.29.3"\n', 'name = "pyo3"\nversion = "0.29.4"\n'))
+    assert any("isn't the harness's strict PyO3" in problem for problem in check(port, strict_pyo3=True).details["problems"])
+
+
+def test_a_new_strict_run_scaffolds_the_strict_pyo3(tmp_path):
+    from portwright.scaffold import write_scaffold
+
+    write_scaffold(tmp_path / "strict", "lib", "lib", "MIT", "u", "c", strict=True)
+    write_scaffold(tmp_path / "plain", "lib", "lib", "MIT", "u", "c")
+    assert 'pyo3 = { path = "/opt/pyo3-strict" }' in (tmp_path / "strict" / "Cargo.toml").read_text()
+    assert 'version = "=0.29.3"' in (tmp_path / "strict" / "crates" / "lib-port-py" / "Cargo.toml").read_text()
+    assert "[patch" not in (tmp_path / "plain" / "Cargo.toml").read_text()

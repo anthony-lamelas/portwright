@@ -39,6 +39,7 @@ def main() -> int:
         reference=reference, checks="/work/checks", tests_visible="/work/upstream/tests",
         approved_differences=config.get("approved_differences", []), approved_crates=config.get("approved_crates", []),
         shared=config.get("shared", {}), strict_bindings=config.get("strict_bindings", False),
+        strict_pyo3=config.get("strict_pyo3", False),
     )
     apis = sys.argv[2:] or config.get("apis")
     result = verify(

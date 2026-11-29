@@ -46,7 +46,20 @@ def crate_names(lib: str) -> tuple[str, str]:
     return f"{safe}-port-core", f"{safe}-port-py"
 
 
-def write_scaffold(port: str | Path, lib: str, module: str, license_text: str, url: str, commit: str, *, description: str = "") -> None:
+# Strict bindings build against a PyO3 whose Display and Debug of Python objects only
+# name the type, so a port can't reach CPython's str() or repr() through them (open
+# item AB). The toolchain image holds it; its version must match Cargo.lock.
+STRICT_PYO3_PATH = "/opt/pyo3-strict"
+STRICT_PYO3_VERSION = "0.29.3"
+STRICT_PATCH = f"""
+[patch.crates-io]
+# Strict bindings: formatting a Python object never runs CPython's str() or repr().
+pyo3 = {{ path = "{STRICT_PYO3_PATH}" }}
+"""
+
+
+def write_scaffold(port: str | Path, lib: str, module: str, license_text: str, url: str, commit: str, *, description: str = "",
+                   strict: bool = False) -> None:
     port = Path(port)
     core, py = crate_names(lib)
     core_lib = core.replace("-", "_")
@@ -65,7 +78,7 @@ publish = false
 [profile.release]
 # Python integers never overflow, so an unexpected overflow must never wrap silently.
 overflow-checks = true
-""",
+""" + (STRICT_PATCH if strict else ""),
         f"crates/{core}/Cargo.toml": f"""[package]
 name = "{core}"
 version.workspace = true
@@ -91,7 +104,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 {core} = {{ path = "../{core}" }}
-pyo3 = {{ version = "0.29", features = ["extension-module"] }}
+pyo3 = {{ version = "{'=' + STRICT_PYO3_VERSION if strict else '0.29'}", features = ["extension-module"] }}
 """,
         f"crates/{py}/pyproject.toml": f"""[build-system]
 requires = ["maturin>=1.7,<2"]

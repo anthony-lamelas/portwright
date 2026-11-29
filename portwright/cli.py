@@ -57,6 +57,7 @@ def _load_or_create_config(options) -> Config:
             default_rulings=not getattr(options, "no_default_rulings", False),
             dependents=getattr(options, "dependents", None) or "",
             also_python=list(getattr(options, "also_python", None) or []),
+            strict_pyo3=bool(options.strict_bindings),
             seed_crates={name: str(Path(path).resolve()) for name, path in (item.split("=", 1) for item in options.seed or [])},
         )
         config.vendor = {name: str(Path(path).resolve()) for name, path in config.vendor.items()}

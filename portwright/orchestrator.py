@@ -124,6 +124,9 @@ class Config:
     # for each, and the original runs on the same version. Agents work on one version,
     # so differences here go to the report for a person, not to a debugger.
     also_python: list = field(default_factory=list)
+    # Strict bindings build against the image's patched PyO3 (open item AB). New strict
+    # runs turn it on; runs and ports from before keep the stock PyO3.
+    strict_pyo3: bool = False
 
 
 DEFAULT_RULINGS = Path(__file__).with_name("default_rulings.md")
@@ -239,6 +242,7 @@ class Porter:
             approved_differences=state["approved_differences"],
             approved_crates=state["approved_crates"],
             strict_bindings=self.config.strict_bindings,
+            strict_pyo3=self.config.strict_pyo3,
         )
 
     def _target(self, name: str) -> Path:
@@ -273,6 +277,7 @@ class Porter:
             "approved_differences": state["approved_differences"],
             "approved_crates": state["approved_crates"], "shared": state["shared"],
             "strict_bindings": self.config.strict_bindings,
+            "strict_pyo3": self.config.strict_pyo3,
         }
 
     def _agent(self, role: str, label: str, prompt: str, mounts: dict[str, str], apis=None) -> AgentResult:
@@ -433,7 +438,8 @@ class Porter:
             shutil.copytree(source / config.canaries_path, written)
             self._confirm_canaries()
         if not self.paths.port.exists() or not (self.paths.port / ".git").exists():
-            write_scaffold(self.paths.port, config.lib, config.module, license_text, config.url, commit)
+            write_scaffold(self.paths.port, config.lib, config.module, license_text, config.url, commit,
+                           strict=config.strict_pyo3)
             self._vendor_crates()
             init_repo(self.paths.port)
         self.run_state.update(lambda d: d.update(commit=commit, holdout_count=len(holdouts)))
