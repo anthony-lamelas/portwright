@@ -24,6 +24,7 @@ import re
 import struct
 import sys
 import time
+import types
 import warnings
 
 ITER_LIMIT = 1000
@@ -331,6 +332,119 @@ def _describe_warnings(caught) -> list:
     ]
 
 
+# The keyword the subclass probe passes and its __init__ removes again.
+PROBE_KEYWORD = "_portwright_probe"
+# Types of module-level values that are plumbing, not part of a library's surface: a
+# module's logger, typing aliases and TypeVars, and __future__ feature flags.
+_PLUMBING_MODULES = frozenset({"logging", "typing", "typing_extensions", "__future__"})
+SURFACE_DEPTH = 3
+
+
+def _probe_subclass(cls):
+    """A subclass whose __init__ takes one more keyword, then passes the rest on.
+
+    Upstream classes build themselves in ``__init__``, so subclasses that add an
+    argument or change the arguments before ``super().__init__`` work. A port that
+    builds in ``__new__`` rejects them (parse_type's cfparse.Parser, #93).
+    """
+    def __init__(self, *args, **kwargs):
+        kwargs.pop(PROBE_KEYWORD, None)
+        cls.__init__(self, *args, **kwargs)
+
+    return type(cls)(f"{cls.__name__}Subclass", (cls,), {"__init__": __init__, "__module__": "portwright_probe"})
+
+
+def _round_trips(value, handles) -> dict:
+    """Whether pickle, copy and deepcopy work on a value, and what they give back.
+
+    Only the outcome kind and exception type are kept: messages from pickle name
+    internals that legitimately differ between a Python class and a Rust one.
+    """
+    import copy
+    import pickle
+
+    found = {}
+    for name, action in (("pickle", lambda v: pickle.loads(pickle.dumps(v))), ("copy", copy.copy), ("deepcopy", copy.deepcopy)):
+        try:
+            found[name] = {"kind": "returned", "value": canon(action(value), handles)}
+        except BaseException as exc:
+            found[name] = {"kind": "raised", "type": _class_name(type(exc))}
+    return found
+
+
+def _within(name, root: str) -> bool:
+    return isinstance(name, str) and (name == root or name.startswith(root + "."))
+
+
+def _foreign(value, root: str) -> bool:
+    """Imported from elsewhere (re, functools.partial, a logger), so not this library's surface."""
+    if isinstance(value, types.ModuleType):
+        return not _within(getattr(value, "__name__", None), root)
+    if isinstance(value, type) or callable(value):
+        module = getattr(value, "__module__", None)
+        return isinstance(module, str) and not _within(module, root)
+    return getattr(type(value), "__module__", None) in _PLUMBING_MODULES
+
+
+def _plain(value, depth=0) -> bool:
+    if depth > DEPTH_LIMIT:
+        return False
+    if value is None or type(value) in (bool, int, float, str, bytes):
+        return True
+    if type(value) in (list, tuple, set, frozenset):
+        return all(_plain(item, depth + 1) for item in value)
+    if type(value) is dict:
+        return all(_plain(k, depth + 1) and _plain(v, depth + 1) for k, v in value.items())
+    return False
+
+
+def _subclassable(cls) -> bool:
+    try:
+        type(cls)("PortwrightProbe", (cls,), {})
+    except BaseException:
+        return False
+    return True
+
+
+def describe_surface(module, root: str) -> dict:
+    """Every public name a library defines, how it is used, and plain data's value.
+
+    Names are dotted from the module, into its own public submodules. A port has to
+    provide each one: parse_type read ``parse.PARSE_RE``, which the gates never called
+    (#93). Kinds are deliberately coarse, so a Rust class stands in for a Python one
+    and a Rust object for a compiled pattern; plain data must match exactly.
+    """
+    found = {}
+
+    def walk(obj, prefix, depth):
+        for name in sorted(dir(obj)):
+            if name.startswith("_"):
+                continue
+            try:
+                value = getattr(obj, name)
+            except BaseException:
+                continue
+            if _foreign(value, root):
+                continue
+            full = prefix + name
+            if isinstance(value, types.ModuleType):
+                found[full] = {"kind": "module"}
+                if depth < SURFACE_DEPTH:
+                    walk(value, full + ".", depth + 1)
+            elif isinstance(value, type):
+                found[full] = {"kind": "class", "own_init": value.__init__ is not object.__init__,
+                               "subclassable": _subclassable(value)}
+            elif callable(value):
+                found[full] = {"kind": "callable"}
+            elif _plain(value):
+                found[full] = {"kind": "data", "value": canon(value, Handles())}
+            else:
+                found[full] = {"kind": "object"}
+
+    walk(module, "", 0)
+    return found
+
+
 def run_request(request, module, handles):
     """Run one call, recording the result or exception, any warnings, and any changed arguments.
 
@@ -345,12 +459,25 @@ def run_request(request, module, handles):
     outcome = {}
     with contextlib.redirect_stdout(captured), warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
+        target = None
         try:
             target = _resolve(request, module, handles)
-            value = target if request["op"] == "get" else target(*args, **kwargs)
-            outcome = {"kind": "returned", "value": canon(value, handles)}
+            if request["op"] == "get":
+                value = target
+            elif request["op"] == "roundtrip":
+                value = None
+                outcome = {"kind": "returned", "round_trips": _round_trips(target, handles)}
+            elif request["op"] == "subclass_call":
+                value = _probe_subclass(target)(*args, **kwargs, **{PROBE_KEYWORD: True})
+            else:
+                value = target(*args, **kwargs)
+            if request["op"] != "roundtrip":
+                outcome = {"kind": "returned", "value": canon(value, handles)}
         except BaseException as exc:
             outcome = _describe_exception(exc)
+        if request["op"] == "call":
+            # Calls that construct a class get a subclass probe too (Session._probe).
+            outcome["called_class"] = isinstance(target, type)
     outcome["args_after"] = [canon(item, handles) for item in args]
     outcome["kwargs_after"] = {key: canon(item, handles) for key, item in kwargs.items()}
     outcome["stdout"] = captured.getvalue()
@@ -599,6 +726,11 @@ def main() -> int:
             allow(_expression_sources(request, set()))
         if request["op"] == "bench":
             outcome = run_benchmark(request, module, handles)
+        elif request["op"] == "surface":
+            try:
+                outcome = {"kind": "surface", "names": describe_surface(module, options.module.split(".")[0])}
+            except BaseException as exc:
+                outcome = _describe_exception(exc)
         else:
             outcome = run_request(request, module, handles)
         refused = violations()

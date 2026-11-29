@@ -55,6 +55,9 @@ Rust's `regex` crate has no backreferences or lookaround, so use `fancy-regex` f
 - Exceptions: match the base classes with `create_exception!`, and pass the same args tuple.
 - `#[pyclass]` can't be generic or have lifetimes. Keep the core generic, and make bindings concrete.
 - Subclassable classes need `#[pyclass(subclass)]`. Instance attributes need `dict`, and weak references need `weakref`.
+- **Build in `__init__`, as Python does.** A Python class sets itself up in `__init__`, so callers subclass it, take extra arguments, and change the arguments before calling `super().__init__()`. A port that builds in `#[new]` breaks them. Give `#[new]` the signature `(*args, **kwargs)` and return an empty value, and do the work in a `#[pyo3(signature = (...))] fn __init__(&mut self, ...)` (PyO3 supports it). For a `frozen` class, keep the state in a lock that `__init__` fills. The harness calls every class through such a subclass too.
+- **Pickling and copying:** if the original's objects pickle, `copy` and `deepcopy`, the port's must too. Write `__reduce__` (the class, its constructor arguments, and any state for `__setstate__`). The harness round-trips returned objects through all three.
+- **Every public module-level name must exist.** The harness compares the module's public names with the original's: constants and tables (with equal values), compiled patterns, classes and functions, in submodules too. Names the original imports from elsewhere, its logger, and `typing` helpers are exempt. Plain data must match exactly; a compiled pattern can be a Rust object that offers the same methods.
 
 ## Crates
 

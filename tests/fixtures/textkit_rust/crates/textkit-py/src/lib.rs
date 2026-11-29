@@ -8,7 +8,7 @@ use pyo3::exceptions::{
     PyException, PyOverflowError, PyTypeError, PyValueError, PyZeroDivisionError,
 };
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyList, PySlice, PyString};
+use pyo3::types::{PyBytes, PyDict, PyList, PySlice, PyString, PyTuple};
 use textkit_core as core_lib;
 
 create_exception!(textkit, ParseError, PyValueError);
@@ -163,19 +163,48 @@ fn first_chunks(values: Bound<'_, PyList>, n: BigInt) -> FirstChunks {
     }
 }
 
-#[pyclass(module = "textkit", name = "Stack")]
+/// What `Stack.__reduce__` returns: the class, its arguments, and the items.
+type Reduced<'py> = (Bound<'py, PyAny>, (Option<i64>,), Bound<'py, PyList>);
+
+#[pyclass(module = "textkit", name = "Stack", subclass)]
 struct PyStack {
     inner: core_lib::Stack<Py<PyAny>>,
 }
 
 #[pymethods]
 impl PyStack {
+    /// The Python class sets itself up in `__init__`, so a subclass may take other
+    /// arguments: `__new__` accepts anything, and `__init__` does the work.
     #[new]
-    #[pyo3(signature = (capacity=None))]
-    fn new(capacity: Option<i64>) -> Self {
+    #[pyo3(signature = (*_args, **_kwargs))]
+    fn new(_args: &Bound<'_, PyTuple>, _kwargs: Option<&Bound<'_, PyDict>>) -> Self {
         Self {
-            inner: core_lib::Stack::new(capacity),
+            inner: core_lib::Stack::new(None),
         }
+    }
+
+    #[pyo3(signature = (capacity=None))]
+    fn __init__(&mut self, capacity: Option<i64>) {
+        self.inner = core_lib::Stack::new(capacity);
+    }
+
+    /// Pickles and copies like the Python class: rebuilt by calling the class with
+    /// its capacity, then refilled.
+    fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<Reduced<'py>> {
+        let py = slf.py();
+        let stack = slf.borrow();
+        let items = PyList::new(
+            py,
+            stack.inner.items().iter().map(|item| item.clone_ref(py)),
+        )?;
+        Ok((slf.get_type().into_any(), (stack.inner.capacity(),), items))
+    }
+
+    fn __setstate__(&mut self, items: Vec<Py<PyAny>>) -> PyResult<()> {
+        for item in items {
+            self.push(item)?;
+        }
+        Ok(())
     }
 
     #[getter]

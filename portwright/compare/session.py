@@ -17,6 +17,9 @@ WORKER_PATH = Path(wire.__file__).resolve()
 DEFAULT_TIMEOUT = 10.0
 STARTUP_TIMEOUT = 60.0
 SUMMARY_LIMIT = 500
+# Subclass and round-trip probes per API and session: enough to see the behavior, few
+# enough not to slow the checks.
+PROBE_LIMIT = 5
 
 
 class WorkerStartError(RuntimeError):
@@ -282,6 +285,22 @@ def _short(value) -> str:
     return text if len(text) <= SUMMARY_LIMIT else text[:SUMMARY_LIMIT] + "..."
 
 
+def surface_difference(mine: dict, theirs: dict | None) -> str | None:
+    """How one public name differs between the original and the port, if it does."""
+    if theirs is None:
+        return "missing"
+    if mine["kind"] != theirs["kind"]:
+        return "kind"
+    if mine["kind"] == "class":
+        if mine["own_init"] and not theirs["own_init"]:
+            return "init"  # subclasses can't change the arguments before it builds
+        if mine["subclassable"] and not theirs["subclassable"]:
+            return "subclassable"
+    if mine["kind"] == "data" and mine["value"] != theirs["value"]:
+        return "value"
+    return None
+
+
 class Pair:
     """The same object on both sides, so tests can call methods on it together."""
 
@@ -316,6 +335,7 @@ class Session:
         # Raising on them ended each test at its first approved difference, so every
         # call after it went unchecked.
         self.approved = frozenset(approved)
+        self.probes_left: dict[str, int] = {}
 
     def start(self) -> None:
         self.reference.start()
@@ -354,12 +374,15 @@ class Session:
         message["kwargs"] = dict(zip(kwargs, self._encode(kwargs.values(), index)))
         return message
 
-    def _call(self, api, base, handles, args, kwargs):
+    def _call(self, api, base, handles, args, kwargs, *, probe=False):
         reference_generation = self.reference.generation
         candidate_generation = self.candidate.generation
         left = self.reference.request(self._build(base, handles, 0, args, kwargs))
         right = self.candidate.request(self._build(base, handles, 1, args, kwargs))
-        self._count(api, left)
+        if not probe:
+            # Probes stay out of the stats: an original that can't be pickled would
+            # otherwise count as an API that rarely returns.
+            self._count(api, left)
         if left.get("kind") == "crashed" or (left.get("kind") == "timeout" and right.get("kind") != "crashed"):
             # The original gave no answer, so there is nothing to match. Requiring the
             # port to time out too would reject it for being faster (round(115,
@@ -375,6 +398,8 @@ class Session:
             difference = (f"refused: {'; '.join(right.get('refused', []))[:300]}", "", "refused")
         if difference:
             self._record_divergence(api, args, kwargs, left, right, difference)
+        elif base.get("op") == "call" and left.get("kind") == right.get("kind") == "returned":
+            self._probe(api, base, handles, args, kwargs, left, right)
         if left.get("kind") == "raised":
             return None
         if self.reference.generation != reference_generation or self.candidate.generation != candidate_generation:
@@ -384,6 +409,54 @@ class Session:
             name = value.get("class") or api
             return Pair(self, name, value["handle"], right["value"]["handle"])
         return value
+
+    def _take_probe(self, label: str) -> bool:
+        left = self.probes_left.setdefault(label, PROBE_LIMIT)
+        if left <= 0:
+            return False
+        self.probes_left[label] = left - 1
+        return True
+
+    def _probe(self, api, base, handles, args, kwargs, left, right) -> None:
+        """After a call matches, check what callers do with its class and its result.
+
+        A call that constructed a class is repeated through a subclass that takes one
+        more keyword; a returned object is pickled, copied and deep-copied on both
+        sides. The gates only called APIs directly, so parse's port passed while
+        subclassing its Parser failed (#93).
+        """
+        if left.get("called_class") and right.get("called_class") and self._take_probe(f"{api} [subclass]"):
+            self._call(f"{api} [subclass]", {"op": "subclass_call", "path": base["path"]}, handles, args, kwargs, probe=True)
+        mine, theirs = left.get("value"), right.get("value")
+        if isinstance(mine, dict) and isinstance(theirs, dict) and mine.get("t") == theirs.get("t") == "object":
+            label = f"{mine.get('class') or api} [round trip]"
+            if self._take_probe(label):
+                self._call(label, {"op": "roundtrip", "path": ""}, (mine["handle"], theirs["handle"]), (), {}, probe=True)
+
+    def check_surface(self) -> list[str]:
+        """Compare the public names both versions define; return the unapproved differences.
+
+        Each difference is recorded like any other, as ``surface <name> <what>``, so a
+        person can approve it and regressions keep it.
+        """
+        left = self.reference.request({"op": "surface"})
+        if left.get("kind") != "surface":
+            return []  # the original can't list its names here, so there's nothing to require
+        right = self.candidate.request({"op": "surface"})
+        theirs_all = right.get("names", {}) if right.get("kind") == "surface" else {}
+        problems = []
+        for name, mine in left["names"].items():
+            theirs = theirs_all.get(name)
+            where = surface_difference(mine, theirs)
+            if not where:
+                continue
+            signature = f"surface {name} {where}"
+            entry = self.divergences.setdefault(signature, {"count": 0})
+            entry["count"] += 1
+            entry["example"] = f"{name} differs: {where}\n  reference: {_short(mine)}\n  candidate: {_short(theirs)}"
+            if signature not in self.approved:
+                problems.append(entry["example"])
+        return problems
 
     def _count(self, api, outcome) -> None:
         counts = self.stats.setdefault(api, {"calls": 0, "returned": 0, "raised": {}, "timeout": 0, "crashed": 0})

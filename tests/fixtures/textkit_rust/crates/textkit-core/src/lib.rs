@@ -177,6 +177,12 @@ impl<T> Stack<T> {
         self.items.len()
     }
 
+    /// The items, bottom first.
+    #[must_use]
+    pub fn items(&self) -> &[T] {
+        &self.items
+    }
+
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()

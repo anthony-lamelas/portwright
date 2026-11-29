@@ -49,8 +49,13 @@ _failures: list[dict] = []
 
 def pytest_sessionfinish(session, exitstatus) -> None:
     active = session_module.current()
+    # The public names are compared once per run, whatever the checks call (#93).
+    problems = active.check_surface() if exitstatus in (0, 1) else []
+    if problems:
+        _failures.append({"test": "portwright: public names", "text": "\n".join(problems)[-FAILURE_TEXT_LIMIT:]})
+        session.exitstatus = 1
     active.close()
-    results = {"exit_status": int(exitstatus), "stats": active.stats, "divergences": active.divergences, "failures": _failures}
+    results = {"exit_status": int(session.exitstatus), "stats": active.stats, "divergences": active.divergences, "failures": _failures}
     try:
         text = json.dumps(results)
     except RecursionError:
