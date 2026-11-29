@@ -37,6 +37,9 @@ def pytest_configure(config) -> None:
     active.start()
     session_module.set_current(active)
     config.porter_failures = []
+    # The public names are compared once per run, whatever the checks call (#93), and
+    # first, so their differences lead the list agents see.
+    _surface_problems[:] = active.check_surface()
 
 
 def pytest_runtest_logreport(report) -> None:
@@ -45,14 +48,13 @@ def pytest_runtest_logreport(report) -> None:
 
 
 _failures: list[dict] = []
+_surface_problems: list[str] = []
 
 
 def pytest_sessionfinish(session, exitstatus) -> None:
     active = session_module.current()
-    # The public names are compared once per run, whatever the checks call (#93).
-    problems = active.check_surface() if exitstatus in (0, 1) else []
-    if problems:
-        _failures.append({"test": "portwright: public names", "text": "\n".join(problems)[-FAILURE_TEXT_LIMIT:]})
+    if _surface_problems and exitstatus in (0, 1):
+        _failures.append({"test": "portwright: public names", "text": "\n".join(_surface_problems)[-FAILURE_TEXT_LIMIT:]})
         session.exitstatus = 1
     active.close()
     results = {"exit_status": int(session.exitstatus), "stats": active.stats, "divergences": active.divergences,
