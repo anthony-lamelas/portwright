@@ -168,6 +168,15 @@ def command_approve(options) -> int:
     if options.value is None:
         sys.exit("approve needs a difference signature, --crate NAME, or --domain")
     key = "approved_crates" if options.crate else "approved_differences"
+    if options.remove:
+        # One signature covers every difference first seen at its path (open item AC), so
+        # a person may find an approval broader than they meant and take it back.
+        if options.value not in store.read().get(key, []):
+            sys.exit(f"{options.value!r} isn't approved")
+        store.update(lambda data: data.update({key: [v for v in data[key] if v != options.value]}))
+        print(f"Withdrew {options.value}. Run again with --redo final_review, so a fix round meets "
+              "any difference it was hiding and the report is written again.")
+        return 0
     store.update(lambda data: data.setdefault(key, []).append(options.value))
     _reopen_stopped(store)
     print(f"Approved {options.value}")
@@ -260,6 +269,7 @@ def main(argv=None) -> int:
     approve.add_argument("--run-dir", required=True)
     approve.add_argument("--crate", action="store_true")
     approve.add_argument("--domain", action="store_true", help="accept the shim domain review's findings")
+    approve.add_argument("--remove", action="store_true", help="withdraw an approved difference (or, with --crate, crate)")
     approve.add_argument("value", nargs="?")
     approve.set_defaults(handler=command_approve)
     decide = commands.add_parser("decide", help="record a ruling every later agent session must follow")

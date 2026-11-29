@@ -280,3 +280,18 @@ def test_checks_whose_calls_the_original_mostly_cant_finish_are_refused(tmp_path
     side = {"path": str(lib), "module": "slow", "python": sys.executable}
     result = self_comparison_gate(checks, side, max_examples=80)
     assert not result.passed and "times out or crashes on too many calls" in result.summary, result.summary
+
+
+def test_a_person_can_withdraw_an_approval(tmp_path):
+    """pytimeparse's approval of a message path also hid a bytes-input difference (open item AC)."""
+    from portwright.cli import main
+    from portwright.orchestrator import Config, Porter
+
+    config = Config(lib="x", module="x", source=tmp_path, package_path="x", tests_path="t", url="u", run_dir=tmp_path / "run")
+    porter = Porter(config, None)
+    porter.run_state.update(lambda d: d.update(approved_differences=["f outcome.args.v[0].v", "g outcome.kind"]))
+    run_dir = str(config.run_dir)
+    assert main(["approve", "--run-dir", run_dir, "--remove", "f outcome.args.v[0].v"]) == 0
+    assert porter.run_state.read()["approved_differences"] == ["g outcome.kind"]
+    with pytest.raises(SystemExit, match="isn't approved"):
+        main(["approve", "--run-dir", run_dir, "--remove", "f outcome.args.v[0].v"])
