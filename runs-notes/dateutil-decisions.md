@@ -196,3 +196,11 @@ image was intact. The run resumed from checks at 16:25 UTC.
   `_start_delta`/`_end_delta` differ from the original in repr and equality.
 - Rejected alternatives: `grant` (it takes frozen paths, and this file isn't one), and ignoring the
   request (the porter would keep a known difference).
+- 01:36 UTC: parser merged; 7 of 9 tasks are done (easter, relativedelta, tz_core, isoparser, utils,
+  tz_file, parser). rrule and zoneinfo started.
+- About 01:33–01:51 UTC: a fifth VM reboot, within 20 minutes of the memory sampler stopping at its
+  two-hour limit. Over the sampler's two hours memory peaked at 2.9 GB of 16 GB, and there was no
+  reboot. So the reboots correlate with no background task running in this session, not with memory:
+  none while the watcher ran (18:36–20:36) or the sampler ran (23:33–01:33), five without one. The
+  20-minute check-ins didn't prevent them. I resumed at 01:52 and keep a background sampler running for
+  the rest of the run, restarting it when it hits its limit.
