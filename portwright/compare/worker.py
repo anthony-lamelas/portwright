@@ -32,6 +32,17 @@ DEPTH_LIMIT = 40
 # Only memory addresses, as in "<Foo object at 0x7f...>". Masking every 0x token
 # made re.compile('0x1f') equal re.compile('0xDEAD').
 _ADDRESS = re.compile(r"(?<=\bat )0x[0-9a-fA-F]+")
+# A module's repr ends in " from '<its source file>'" when it has one. That is where the
+# original happens to be installed, and a compiled port module has no source file, so
+# sqlparse's run stopped for the same difference module by module (#113).
+_MODULE_SOURCE = re.compile(r"^(<module '[^']*') from '.*'>$", re.S)
+
+
+def _repr_text(value) -> str:
+    text = _ADDRESS.sub("0x_", _safe(repr, value))
+    if isinstance(value, types.ModuleType):
+        text = _MODULE_SOURCE.sub(r"\1>", text)
+    return text
 
 
 class PythonExpression:
@@ -276,7 +287,7 @@ def canon(value, handles, depth=0, seen=()):
         "t": "object",
         "class": kind.__qualname__,
         "module": getattr(kind, "__module__", None),
-        "repr": _ADDRESS.sub("0x_", _safe(repr, value)),
+        "repr": _repr_text(value),
         # The red-team's port returned an object that copied the original's class name,
         # module and repr; its bases are harder to fake and now part of the outcome.
         "mro": [_class_name(cls) for cls in kind.__mro__],

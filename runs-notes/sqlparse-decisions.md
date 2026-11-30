@@ -69,6 +69,12 @@ under "Held for a person".
 - **Why:** formatter_cli blocked after 5 attempts with one kind of difference left: `sqlparse.cli`'s repr has no `from '<path>/cli.py'`, because the port's module is compiled. It's the same host artifact as decisions 3 and 5, and three debuggers proposed it without changing code.
 - **Alternative rejected:** a fake `__file__`. A harness rule that treats a module's source path in its repr as a host artifact would stop this recurring module by module. That's worth a harness issue after the run, not mid-run.
 
+### 9. Fixed module reprs in the harness (#113) instead of approving them one by one, and reopened formatter_cli (2026-11-30 23:10 UTC)
+
+- **Command:** `as-porter .venv/bin/python -m portwright.cli retry --run-dir runs/sqlparse --task formatter_cli --attempts 2 --reason "Module reprs no longer include the source file path (harness fix #113) ..."`
+- **Why:** formatter_cli blocked again on `sqlparse.filters`'s repr, the same host artifact as the approved `cli`, `engine` and `engine.grouping` reprs, now in another module. Every new seed reaches a different module. The comparison now records a module's repr without ` from '<path>'`, which fixes them all at once. The three earlier approvals stay; they're harmless.
+- **Alternative rejected:** approving `filters outcome.value.repr`, and then each further module the gates happen to reach.
+
 ## Held for a person
 
 (none yet)
