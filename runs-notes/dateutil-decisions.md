@@ -339,3 +339,14 @@ died in VM reboots before finishing.
 domain review (07:17–16:25) and 8h19m was the user's overnight pause, so the run took about 15h
 of running time. Five VM reboots (each when the session had no background task) cost about 3h of
 repeated agent work.
+
+## Resumed with --redo port (20:15 UTC, 2026-11-30)
+- The user said "resume dateutil after the merge" (relayed by the parent). I merged main f32aeb5 (#120:
+  a harness-owned package root that also copies `__wrapper_names__`; #121: a fix loop continues from
+  `refs/portwright/last-rejected`) as 92a790f. It merged cleanly.
+- `portwright-start-docker`, then the saved command plus `--redo port`. The log shows "added the
+  harness's package root to the port" and, at 20:18, "final_parity: continuing from the last rejected
+  attempt (8299ea327)". Session 47 (fix-final_parity-1) starts from the unmerged attempt, which fixes
+  all 17 differential differences. Keepalive runs in the background, with a 2-hour fallback check.
+- The 7 import tests can now be fixed through `__wrapper_names__` (this resolves open item AD). The 17
+  TZ/TZPATH/tzdata tests remain port work under D6.
