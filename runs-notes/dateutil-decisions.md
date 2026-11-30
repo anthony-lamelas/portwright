@@ -204,3 +204,19 @@ image was intact. The run resumed from checks at 16:25 UTC.
   none while the watcher ran (18:36–20:36) or the sampler ran (23:33–01:33), five without one. The
   20-minute check-ins didn't prevent them. I resumed at 01:52 and keep a background sampler running for
   the rest of the run, restarting it when it hits its limit.
+- 02:16 UTC: rrule merged; all 9 tasks are merged. The main gates on the whole port: integrity,
+  rust_quality, license and build pass, and main_differential fails with 17 kinds (none caused by the
+  harness). Two debugger rounds (sessions 32 and 33, ~$1.50) got it down to 2: pickling tzfile and
+  ZoneInfoFile. At 02:50 the run stopped for a person's decision on two requests to change `lib.rs`.
+
+### D4. Grant `crates/dateutil-port-py/src/lib.rs` for final_parity (02:58 UTC)
+- Command: `portwright.cli grant --run-dir runs/dateutil --reason "Register dateutil.tz._tzfile and dateutil.parser._parser as dotted submodules in lib.rs ... Change nothing else." crates/dateutil-port-py/src/lib.rs`, then a plain resume
+- Why: pickle can't find tzfile, ZoneInfoFile and parserinfo, because their private modules aren't
+  registered. The fix is two `module.add` lines next to the existing `tz.tz`/`parser.isoparser` ones.
+  The PyO3 layer may not import `sys`, so lib.rs is the only place to do it. That's a grant request,
+  which the standing policy says to grant.
+- Rejected alternative: approving the pickling difference. Pickle round trips fail on ordinary
+  objects, and the request has a clean fix, so that would be a crucial difference approved without
+  trying the fix.
+- Side effect: `grant` renamed all four answered requests from `done-` to `granted-`, including
+  tz_core's, which D3 answered with a ruling, not a grant. It's cosmetic, so I left it.
