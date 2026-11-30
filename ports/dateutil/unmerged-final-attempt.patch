@@ -1,120 +1,620 @@
 diff --git a/CONFORMANCE.md b/CONFORMANCE.md
-index 29d05e9..960b70d 100644
+index 2d9c6fe..29d05e9 100644
 --- a/CONFORMANCE.md
 +++ b/CONFORMANCE.md
-@@ -10,36 +10,9 @@
- This report shows the port matched the original on the inputs tested. It doesn't prove the two are equivalent.
+@@ -82,7 +82,6 @@ The arbiter judged these too important to decide itself. Nothing was approved fo
  
- ## Why this isn't a full pass
--- The run stopped early: final_parity still failing after 5 rounds: [PASS] integrity: no integrity problems
--[PASS] rust_quality: rustfmt, Clippy, and Rust tests pass
--[PASS] license: credit is present and all dependency licenses are allowed
--[PASS] build: the Python package builds
--[FAIL] differential: 17 kinds of difference
--  - 1x surface tz.TZFILES missing
--    tz.TZFILES differs: missing
--  reference: {"kind": "data", "value": {"t": "list", "v": [{"t": "str", "v": "/etc/localtime"}, {"t": "str", "v": "localtime"}]}}
--  candidate: null
--  - 5x isoparser [round trip] outcome.round_trips.pickle.kind
--    isoparser [round trip]() differs at outcome.round_trips.pickle.kind
--  reference: "returned"
--  candidate: "raised"
--  - 4x easter.easter (none, none) outcome.args.v[0].v
--    easter.easter(None, None) differs at outcome.args.v[0].v
--  reference: "'<=' not supported between instances of 'int' and 'NoneType'"
--  candidate: "unsupported operand type(s) for %: 'NoneType' and 'int'"
--  - 5x easter.easter (int, none) outcome.kind
--    easter.easter(2, None) differs at outcome.kind
--  reference: "raised"
--  candidate: "returned"
--  - 3x easter.easter (str, none) outcome.args.v[0].v
--    easter.easter('', None) differs at outcome.args.v[0].v
--  reference: "'<=' not supported between instances of 'int' and 'NoneType'"
--  candidate: "not all arguments converted during string formatting"
--  - 4x easter.easter (float, none) outcome.type
--    easter.easter(0.0, None) differs at outcome.type
--  reference: "TypeError"
--  candidate: "ValueError"
--  - 2x easter.easter (tuple, none) ou
-+- The run stopped early: final_parity needs a person's decision, requested in 2 rounds: {"type": "shared_change", "name": "lib.rs register tz._tzfile", "reason": "Add module.add(\"tz._tzfile\", tz._tzfile module) next to the other dotted submodule adds so sys.modules gets dateutil.tz._tzfile; needed to pickle tzfile and ZoneInfoFile (class lives there). Same for parser._parser (parserinfo already works via workaround)."}
-+
-+See control/requests, then grant, approve or decide, and resume.
- - `main_differential` failed: 17 kinds of difference
- - `main_upstream_tests` never ran.
- - `holdout_tests` never ran.
-@@ -77,31 +50,11 @@ None.
- ## Approved differences
- None.
+ - [final_parity] lib.rs changes beyond tz._tzfile/parser._parser registration (__version__, __all__, _version/_tzdata_impl wiring): The person's grant explicitly said change nothing else in lib.rs. The fix is reasonable and faithful, so a person should confirm at the end; the mods/mod.rs grant lets work proceed meanwhile.
+ - [final_parity] Allowing sys, time, importlib.resources in the integrity ALLOWED_PYTHON_IMPORTS: This relaxes an integrity check; I won't change a check to let a gate pass. The need (tzdata blocking via sys.modules, time.tzset, resources) may be legitimate for the original's observable behavior, so a person should judge it. Agents should try reading TZ/tzdata through Rust (env, filesystem) first.
+-- [final_parity] Any of the 17 differences that still fails after the next debugger round: I approve nothing now. If a pickle, easter, TZFILES, relativedelta or rrule difference persists, a person should judge it at the end. All of them change ordinary documented behavior.
  
--## Held for a person
--The arbiter judged these too important to decide itself. Nothing was approved for them; the run went on with everything else.
--
--- [final_parity] lib.rs changes beyond tz._tzfile/parser._parser registration (__version__, __all__, _version/_tzdata_impl wiring): The person's grant explicitly said change nothing else in lib.rs. The fix is reasonable and faithful, so a person should confirm at the end; the mods/mod.rs grant lets work proceed meanwhile.
--- [final_parity] Allowing sys, time, importlib.resources in the integrity ALLOWED_PYTHON_IMPORTS: This relaxes an integrity check; I won't change a check to let a gate pass. The need (tzdata blocking via sys.modules, time.tzset, resources) may be legitimate for the original's observable behavior, so a person should judge it. Agents should try reading TZ/tzdata through Rust (env, filesystem) first.
--
--## Decisions made during the run
--The arbiter (an agent) or the harness made these where runs used to stop for a person (#102), each with its reason. Agents followed them; a person can reverse any with `portwright.cli approve --remove`, `decide`, and `--redo`.
--
--- [final_parity] grant `crates/dateutil-port-py/src/mods/mod.rs`. Why: Lets agents add the missing original modules dateutil._version (__version__ '4.0.0') and dateutil._tzdata_impl (_load_tzdata_keys, _open_binary) as mods, matching the original layout, without widening the person's narrow lib.rs grant. Rejected: Widening the person's lib.rs grant myself; the person limited it to registering tz._tzfile and parser._parser.
--- [final_parity] rule: Match the original's package surface: dateutil.__version__ equals the original _version value, module __all__ is exactly [easter, parser, relativedelta, rrule, tz, utils] (zoneinfo stays lazily importable but not in __all__). Implement in mods/* where possible. Any further lib.rs edit beyond the person's grant needs it only for the one-line wiring of these items; keep everything else in lib.rs unchanged.. Why: These are original-visible behaviors that upstream tests check; faithfulness requires them. Rejected: Leaving the failures.
--- [final_parity] hold `lib.rs changes beyond tz._tzfile/parser._parser registration (__version__, __all__, _version/_tzdata_impl wiring)`. Why: The person's grant explicitly said change nothing else in lib.rs. The fix is reasonable and faithful, so a person should confirm at the end; the mods/mod.rs grant lets work proceed meanwhile. Rejected: Approving the wider lib.rs edit myself against the person's wording.
--- [final_parity] hold `Allowing sys, time, importlib.resources in the integrity ALLOWED_PYTHON_IMPORTS`. Why: This relaxes an integrity check; I won't change a check to let a gate pass. The need (tzdata blocking via sys.modules, time.tzset, resources) may be legitimate for the original's observable behavior, so a person should judge it. Agents should try reading TZ/tzdata through Rust (env, filesystem) first. Rejected: Approving the imports now.
--- [final_parity] rule: easter.easter must evaluate in the original's order: check `1 <= method <= 3` first (raising the original's ValueError for out-of-range ints, and CPython's TypeError "'<=' not supported between instances of 'int' and 'NoneType'" for a non-int method such as None), and only then use year. So easter(2, None), easter(0.0, None), easter('', None), easter((), None) and easter({}, None) must all raise that TypeError with CPython's exact message. Do not let year arithmetic run before the method check.. Why: These are wrong-type inputs on documented arguments. The exception type and the CPython-internal message must match under the default rulings. They are real behavior differences, not harmless artifacts. Rejected: Approving the 10 easter signatures as harmless message differences. Rejected: the exception type and outcome kind differ (int,None returns instead of raising), so they are not harmless.
--- [final_parity] rule: Pickle round trips for tzfile, ZoneInfoFile, isoparser and parserinfo must work as in the original. Classes must report __module__ as the original does (dateutil.tz._tzfile, dateutil.parser._parser, dateutil.parser.isoparser) and be reachable by that dotted path via sys.modules. Their __reduce__/__getstate__ must match the original so pickle.dumps and pickle.loads return an equal object.. Why: Pickling round trips are observable behavior that real tests exercise. The person granted lib.rs registration of the submodules for this purpose. Rejected: Approving the four round-trip differences. Rejected: pickling ordinary library objects must not fail.
--- [final_parity] rule: Add the module attribute tz.TZFILES = ['/etc/localtime', 'localtime'] (a list, as in the original), and use it the way the original does when tzlocal/gettz look up local zone files. Match the original's relativedelta.__radd__ result for non-datetime objects (return what the original returns, including NotImplemented or the delegated __add__ result) and rrule.__iter__ error type and message for the failing input exactly as CPython raises them.. Why: These are missing or divergent public surface and error behavior on ordinary input. Matching the original is possible, so no difference is justified. Rejected: Approving tz.TZFILES missing, relativedelta.__radd__ (object) and the rrule.__iter__ error differences. Rejected: none is a host artifact or a repr nobody parses.
--
+ ## Decisions made during the run
+ The arbiter (an agent) or the harness made these where runs used to stop for a person (#102), each with its reason. Agents followed them; a person can reverse any with `portwright.cli approve --remove`, `decide`, and `--redo`.
+@@ -94,8 +93,6 @@ The arbiter (an agent) or the harness made these where runs used to stop for a p
+ - [final_parity] rule: easter.easter must evaluate in the original's order: check `1 <= method <= 3` first (raising the original's ValueError for out-of-range ints, and CPython's TypeError "'<=' not supported between instances of 'int' and 'NoneType'" for a non-int method such as None), and only then use year. So easter(2, None), easter(0.0, None), easter('', None), easter((), None) and easter({}, None) must all raise that TypeError with CPython's exact message. Do not let year arithmetic run before the method check.. Why: These are wrong-type inputs on documented arguments. The exception type and the CPython-internal message must match under the default rulings. They are real behavior differences, not harmless artifacts. Rejected: Approving the 10 easter signatures as harmless message differences. Rejected: the exception type and outcome kind differ (int,None returns instead of raising), so they are not harmless.
+ - [final_parity] rule: Pickle round trips for tzfile, ZoneInfoFile, isoparser and parserinfo must work as in the original. Classes must report __module__ as the original does (dateutil.tz._tzfile, dateutil.parser._parser, dateutil.parser.isoparser) and be reachable by that dotted path via sys.modules. Their __reduce__/__getstate__ must match the original so pickle.dumps and pickle.loads return an equal object.. Why: Pickling round trips are observable behavior that real tests exercise. The person granted lib.rs registration of the submodules for this purpose. Rejected: Approving the four round-trip differences. Rejected: pickling ordinary library objects must not fail.
+ - [final_parity] rule: Add the module attribute tz.TZFILES = ['/etc/localtime', 'localtime'] (a list, as in the original), and use it the way the original does when tzlocal/gettz look up local zone files. Match the original's relativedelta.__radd__ result for non-datetime objects (return what the original returns, including NotImplemented or the delegated __add__ result) and rrule.__iter__ error type and message for the failing input exactly as CPython raises them.. Why: These are missing or divergent public surface and error behavior on ordinary input. Matching the original is possible, so no difference is justified. Rejected: Approving tz.TZFILES missing, relativedelta.__radd__ (object) and the rrule.__iter__ error differences. Rejected: none is a host artifact or a repr nobody parses.
+-- [final_parity] rule: All 17 reported differences stay open; none is a host artifact. Fix by matching the original: (1) easter.easter checks `1 <= method <= 3` first, so a non-int method like None raises TypeError "'<=' not supported between instances of 'int' and 'NoneType'" before year is touched, for every year type. (2) tzfile, ZoneInfoFile, isoparser and parserinfo must pickle via the original's __reduce__/__getstate__ with __module__ set to the original dotted path, and the submodule must be in sys.modules. (3) Add tz.TZFILES = ['/etc/localtime', 'localtime'] as a list. (4) relativedelta.__radd__ and rrule.__iter__ must match the original's results and exceptions exactly, found by running the Python source on the failing input.. Why: Each difference is a different exception type, outcome kind, or missing public name on ordinary input. The earlier final_parity rulings already require matching, so this restates them as one checklist for the debuggers. Rejected: Approving the easter message differences as CPython-internal text. I rejected that because the exception type and outcome kind also differ.
+-- [final_parity] hold `Any of the 17 differences that still fails after the next debugger round`. Why: I approve nothing now. If a pickle, easter, TZFILES, relativedelta or rrule difference persists, a person should judge it at the end. All of them change ordinary documented behavior. Rejected: Approving a difference only so the gate passes.
+ 
  ## Rulings by a person
  Agents had to follow these. Some accept differences that the list above doesn't show.
- 
- - dateutil domain: match the original as it runs in the gate image (TZ unset, /etc/localtime = UTC, the image's /usr/share/zoneinfo and tzdata package, the C.UTF-8 locale, glibc). Read the tz database, TZ, TZPATH and the system clock the way the original does, and call caller objects (tzinfos callables and mappings, tzinfo objects, parserinfo subclasses, file-like objects, datetime subclasses, operator duck typing) for the same purposes. Behavior on other hosts, zones, locales or platforms isn't compared. Differences caused only by the clock moving between calls, or by when the garbage collector clears weak caches, aren't differences. Ignore process-global settings a caller changed (calendar.setfirstweekday), as for the decimal context. Issue warnings through Python's warnings module with the original's categories. If matching a caller-object behavior turns out to be impossible, propose a difference; don't refuse silently.
- - Answer to tz_core's request 'tzrange default relativedelta': no grant is needed. crates/dateutil-port-py/src/mods/relativedelta.rs is not frozen (only the files listed under shared in control/run.json are), and it already exposes pub fns other modules call (weekday_instances). Add a pub Rust constructor there (e.g. make_relativedelta) and call it from tz_core so tzrange's default deltas are real relativedelta objects, not a look-alike. Keep relativedelta's own behavior unchanged; its checks still run.
--- Granted: you may now change crates/dateutil-port-py/src/lib.rs. Register dateutil.tz._tzfile and dateutil.parser._parser as dotted submodules in lib.rs (module.add next to tz.tz / parser.isoparser), so pickle finds tzfile, ZoneInfoFile and parserinfo. Change nothing else in lib.rs.
--- Answer to the request to allow sys, time and importlib.resources in the integrity check's allowed imports: declined. The integrity rules aren't relaxed for a port. Follow TZ, TZPATH and tzdata from Rust: read the TZ environment variable at call time, use libc (tzset/localtime_r) where the original relies on time.timezone/altzone/tzname, and use the import machinery only where the original imports a module itself. If an upstream test still can't be matched without CPython's sys or time modules, propose a difference naming the test and why; don't work around the integrity check.
--- Widening the earlier grant of crates/dateutil-port-py/src/lib.rs (requests lib_rs_version_all and lib_rs_root_attrs): besides registering tz._tzfile and parser._parser, you may set the root module's package surface to match the original: __version__ = '4.0.0'; __all__ = [easter, parser, relativedelta, rrule, tz, utils], with zoneinfo importable but not in __all__; zoneinfo as a lazy attribute that warns as the original does; and dateutil._version and dateutil._tzdata_impl registered as importable modules. Keep lib.rs changes to the package surface.
- 
- ## Default rulings
- Every run applies these unless a person ruled otherwise, so some differences they allow aren't listed above.
-@@ -113,13 +66,9 @@ Every run applies these unless a person ruled otherwise, so some differences the
- - Recursion: match CPython's default recursion limit (1000) only; ignore `sys.setrecursionlimit`.
- - Input of the wrong type: raise the exception type the original raises. Match its message too when it is the library's own text; when it comes from CPython's internals (a `re` function given bytes, `len()` of an int), match CPython's message for the same call.
- - Callers' objects: when the original calls a caller object's `__eq__`, `__hash__`, `__str__` or `__repr__`, the port must call it for the same purpose and propagate what it raises, but the number of calls may differ.
--- The environment: match the original as it runs in the gate image (TZ unset, `/etc/localtime` is UTC, the image's `/usr/share/zoneinfo` and `tzdata` package, the C.UTF-8 locale, glibc). Read files, environment variables, the time zone database and the system clock the way the original does; don't bundle data of your own in their place. Behavior on other hosts, zones, locales or platforms isn't compared.
--- Time and memory: differences caused only by the clock moving between calls, or by when the garbage collector clears a weak cache, aren't differences. Match what callers can observe: hashability, pickling round trips, and a cached object's identity while a caller holds it.
--- Process-wide settings a caller changed, such as `calendar.setfirstweekday` or `warnings.filterwarnings`, are ignored like the decimal context: match the defaults. Issue warnings through Python's `warnings` module, with the original's categories and text, so filters and `-W error` behave the same.
--- Callers' objects in general (callables, mappings, file-like objects, subclasses of the library's classes or of built-in types): call them for the same purposes as the original and keep the result types it returns. If matching one turns out to be impossible, propose a difference; don't refuse such objects silently.
- 
--## Domain gaps accepted
--A reviewer found these inputs reach behavior outside the library's own code before the checks were written, and a person or the arbiter let the run go on with them:
-+## Domain gaps a person accepted
-+A reviewer found these inputs reach behavior outside the library's own code before the checks were written, and a person let the run go on with them:
- 
- - `tz.gettz / tz.tzfile / tz.tzlocal / tz.tzstr` with `any name: 'America/New_York', 'EST5EDT', absolute path '/etc/hostname', '../../etc/passwd', name with spaces, name=None/'' with TZ env set`: the machine's filesystem (os.path.isfile, open, directory walk of TZPATH /usr/share/zoneinfo etc.), env var TZ, the installed `tzdata` package via importlib.resources, and zoneinfo.TZPATH (which reads PYTHONTZPATH). Results (transitions, repr path like tzfile('/usr/share/zoneinfo/America/New_York'), tzdata version) depend on the host tz database; absolute paths read arbitrary files and raise 'Invalid TZif file' for non-TZif.
- - `tz.tzlocal / tz.gettz(None) / parser.parse with a tz name` with `tz.tzlocal().utcoffset(dt); parse('12:00 UTC'); parse('12:00 EST')`: C library via time.timezone, time.altzone, time.daylight, time.tzname, time.localtime() (depends on process TZ/ /etc/localtime). parse() compares res.tzname against time.tzname and returns tzlocal() when it matches (e.g. 'UTC' on a UTC host gives tzlocal(), elsewhere tz.UTC or a warning).
-@@ -147,10 +96,6 @@ A reviewer found these inputs reach behavior outside the library's own code befo
- 
+@@ -151,21 +148,9 @@ A reviewer found these inputs reach behavior outside the library's own code befo
  ## Differences agents proposed (not approved unless listed above)
  - {"signature": "easter outcome.value.repr", "reason": "API name `easter` resolves to the module object; original repr embeds the host-specific upstream file path (<module 'dateutil.easter' from '.../easter.py'>). Port module is built-in submodule with no __file__; matching needs a hardcoded host path. Probable harness artifact: normalize module reprs."}
--- {"signature": "dateutil.__all__ includes 'zoneinfo'", "reason": "The maturin wrapper does `from .dateutil import *`, which exports only names in __all__; to make `dateutil.zoneinfo` resolve as an attribute (as the original's lazy __getattr__ does) it must be listed. The extension may not import `dateutil` to set the attribute itself (integrity)."}
--- {"signature": "dateutil.__version__, dateutil.zoneinfo lazy attribute, exact dateutil.__all__ (tests test_imports::{test_import_version_root,test_version_matches_distribution_metadata,test_lazy_import_zoneinfo,test_import_zone_info_*}, test_import_star::test_imported_modules)", "reason": "maturin's generated dateutil/__init__.py does `from .dateutil import *` and copies __all__, so only names listed in __all__ reach the package. __version__ and zoneinfo can't be attributes without being in __all__, and test_import_star needs __all__ to be exactly the six modules. Reaching the wrapper object would need sys.modules (import of sys is not allowed). The port keeps zoneinfo in __all__ so dateutil.zoneinfo works."}
--- {"signature": "tests: test_tz::TzLocalNixTest::{testTimeOnlyDSTLocalDST,testTimeOnlyOffsetLocalDST}, test_tz::test_tzlocal_utc_unequal[*], test_parser::TestTZVar::test_tzlocal_parse_fold, test_tzfile::{test_tzpath_setting,test_gettz_utc_without_time_zone_data[*],test_available_iana_timezones_{tzpath_only,missing_path,empty},test_gettz_key_outside_tzpath_is_an_error[*]}, test_zoneinfo::test_zoneinfofile_no_tzdata", "reason": "They change the zone with time.tzset(), block tzdata through sys.modules['tzdata']=None, or rely on warnings.filterwarnings('error', append=True) inside gettz. The port can't import time, sys or warnings (integrity rule, person declined); tzlocal is fixed to the gate host (UTC) and tzdata is read from files."}
--- {"signature": "dateutil.__all__ includes 'zoneinfo' (tests.test_import_star::test_imported_modules)", "reason": "The harness package shim does `from .dateutil import *` and copies only names in __all__; without 'zoneinfo' there, dateutil.zoneinfo is not an attribute (50 differential surface diffs). The extension cannot reach the shim without importing dateutil/sys, which the integrity check forbids."}
+ - {"signature": "dateutil.__all__ includes 'zoneinfo'", "reason": "The maturin wrapper does `from .dateutil import *`, which exports only names in __all__; to make `dateutil.zoneinfo` resolve as an attribute (as the original's lazy __getattr__ does) it must be listed. The extension may not import `dateutil` to set the attribute itself (integrity)."}
+-- {"signature": "tests test_tzfile::test_gettz_utc_without_time_zone_data, test_available_iana_timezones_*, test_zoneinfo::test_zoneinfofile_no_tzdata, test_tzfile::test_gettz_key_outside_tzpath_is_an_error, test_tzpath_setting", "reason": "Needs imports the integrity check forbids (sys.modules tzdata blocking, warnings.filterwarnings, importlib.resources) or an import-time DeprecationWarning for an eagerly built submodule; a person declined relaxing ALLOWED_PYTHON_IMPORTS."}
+-- {"signature": "tests.test_imports test_lazy_import_zoneinfo, test_import_zone_info_direct/from/star", "reason": "Needs imports the integrity check forbids (sys.modules tzdata blocking, warnings.filterwarnings, importlib.resources) or an import-time DeprecationWarning for an eagerly built submodule; a person declined relaxing ALLOWED_PYTHON_IMPORTS."}
+ - {"signature": "dateutil.__version__, dateutil.zoneinfo lazy attribute, exact dateutil.__all__ (tests test_imports::{test_import_version_root,test_version_matches_distribution_metadata,test_lazy_import_zoneinfo,test_import_zone_info_*}, test_import_star::test_imported_modules)", "reason": "maturin's generated dateutil/__init__.py does `from .dateutil import *` and copies __all__, so only names listed in __all__ reach the package. __version__ and zoneinfo can't be attributes without being in __all__, and test_import_star needs __all__ to be exactly the six modules. Reaching the wrapper object would need sys.modules (import of sys is not allowed). The port keeps zoneinfo in __all__ so dateutil.zoneinfo works."}
+ - {"signature": "tests: test_tz::TzLocalNixTest::{testTimeOnlyDSTLocalDST,testTimeOnlyOffsetLocalDST}, test_tz::test_tzlocal_utc_unequal[*], test_parser::TestTZVar::test_tzlocal_parse_fold, test_tzfile::{test_tzpath_setting,test_gettz_utc_without_time_zone_data[*],test_available_iana_timezones_{tzpath_only,missing_path,empty},test_gettz_key_outside_tzpath_is_an_error[*]}, test_zoneinfo::test_zoneinfofile_no_tzdata", "reason": "They change the zone with time.tzset(), block tzdata through sys.modules['tzdata']=None, or rely on warnings.filterwarnings('error', append=True) inside gettz. The port can't import time, sys or warnings (integrity rule, person declined); tzlocal is fixed to the gate host (UTC) and tzdata is read from files."}
+-- {"signature": "tests.test_tzfile::{test_gettz_utc_without_time_zone_data,test_available_iana_timezones_*,test_zoneinfofile_no_tzdata,test_gettz_key_outside_tzpath_is_an_error,test_tzpath_setting}; tests.test_imports::{test_lazy_import_zoneinfo,test_import_zone_info_*}", "reason": "These tests set sys.modules['tzdata']=None, patch importlib.resources, or need warnings.filterwarnings('error') / the import-time zoneinfo DeprecationWarning. Matching needs sys/warnings/importlib imports, which the integrity check forbids (person declined relaxing it). Port reads tzdata files directly from Rust."}
+-- {"signature": "tests.test_tzfile::test_gettz_key_outside_tzpath_is_an_error[3 params]", "reason": "The test relies on warnings.filterwarnings('error', append=True) applied inside the original module. The port cannot import warnings under the integrity check."}
+-- {"signature": "tests.test_tzfile::test_gettz_utc_without_time_zone_data, test_available_iana_timezones_{tzpath_only,missing_path,empty}, tests.test_zoneinfo::test_zoneinfofile_no_tzdata", "reason": "Tests set sys.modules['tzdata']=None to simulate a missing tzdata. The port reads tzdata files directly and never imports it, so the mock has no effect. Honoring it would need sys, which the integrity check forbids."}
+-- {"signature": "tests.test_tzfile::test_tzpath_setting", "reason": "Test mocks importlib.resources via dateutil._tzdata_impl._open_binary. The port reads files directly; matching needs importlib.resources, which is declined."}
+-- {"signature": "tests.test_imports::test_lazy_import_zoneinfo, test_import_zone_info_direct/from/star", "reason": "Tests re-import dateutil.zoneinfo after cleaning sys.modules and expect an import-time DeprecationWarning. The port builds the module eagerly, and warning on a fresh import needs sys/importlib, which the integrity check forbids."}
+-- {"signature": "tests.test_tzfile test_gettz_utc_without_time_zone_data, test_gettz_key_outside_tzpath_is_an_error, test_available_iana_timezones_{tzpath_only,missing_path,empty}, test_tzpath_setting; tests.test_zoneinfo test_zoneinfofile_no_tzdata", "reason": "They block tzdata via sys.modules['tzdata']=None or patch importlib.resources/_tzdata_impl internals. The port reads tzdata files from Rust and may not import sys/importlib.resources (integrity check; person declined relaxing it)."}
+-- {"signature": "tests.test_tz test_tzlocal_utc_unequal[*], TzLocalNixTest.testTimeOnlyDSTLocalDST/testTimeOnlyOffsetLocalDST, test_parser TestTZVar.test_tzlocal_parse_fold", "reason": "These set os.environ['TZ'] and call time.tzset(), then expect tzlocal() to follow time.timezone/altzone/tzname/localtime. The port's tzlocal is fixed to the gate host (UTC) because reading libc tzset/localtime_r needs unsafe FFI (forbidden, #![forbid(unsafe_code)]) or an unapproved crate, and the integrity check declines importing time. Gate behavior (TZ unset, UTC) matches."}
+-- {"signature": "tests.test_tzfile (tzpath_setting, key_outside_tzpath, utc_without_time_zone_data, available_iana_timezones_*), tests.test_zoneinfo::test_zoneinfofile_no_tzdata, tests.test_imports zoneinfo warning tests", "reason": "They patch sys.modules['tzdata'], importlib.resources or re-import the module after clean_import. Matching needs sys/importlib imports the integrity check forbids, and a PyO3 module isn't re-initialised on re-import."}
+-- {"signature": "tests.test_imports test_lazy_import_zoneinfo, test_import_zone_info_{direct,from,star}", "reason": "They re-import dateutil.zoneinfo in a cleaned sys.modules and expect an import-time DeprecationWarning. The module is built eagerly in the compiled extension and warnings/sys imports are not allowed, so the lazy warn-on-first-access cannot be reproduced."}
+ - {"signature": "dateutil.__all__ includes 'zoneinfo' (tests.test_import_star::test_imported_modules)", "reason": "The harness package shim does `from .dateutil import *` and copies only names in __all__; without 'zoneinfo' there, dateutil.zoneinfo is not an attribute (50 differential surface diffs). The extension cannot reach the shim without importing dateutil/sys, which the integrity check forbids."}
+-- {"signature": "upstream tests that mock sys.modules['tzdata'], importlib.resources, or expect an import-time zoneinfo DeprecationWarning (14 tests in test_imports, test_tzfile, test_zoneinfo)", "reason": "They need the port to import sys/importlib.resources/warnings, which the integrity check forbids and a person declined to relax. Port reads tzdata from files directly."}
  - {"signature": "relativedelta outcome.value.repr (module object)", "reason": "The probe fetches the attribute `relativedelta` of the package, which is a module in both. Its repr embeds the file path the reference was imported from (/home/user/portwright/runs/dateutil/upstream/src/dateutil/relativedelta.py), a host-specific path of the reference checkout. A compiled port has no such file, and hardcoding that path would be special-casing."}
  
  ## Likely bugs in the original
-@@ -170,11 +115,10 @@ Cost is Claude Code's client-side estimate of the API-equivalent price, not a bi
+@@ -185,11 +170,11 @@ Cost is Claude Code's client-side estimate of the API-equivalent price, not a bi
  
  | Role | Sessions | Output tokens | Estimated cost |
  | --- | --- | --- | --- |
--| arbiter | 2 | 3,651 | $0.13 |
--| debugger | 16 | 191,605 | $7.37 |
-+| debugger | 6 | 66,725 | $2.05 |
+-| arbiter | 3 | 4,886 | $0.20 |
+-| debugger | 26 | 210,560 | $9.94 |
++| arbiter | 2 | 3,651 | $0.13 |
++| debugger | 16 | 191,605 | $7.37 |
  | domain_reviewer | 1 | 11,041 | $0.28 |
  | planner | 1 | 21,331 | $0.49 |
  | porter | 13 | 626,285 | $16.32 |
  | test_writer | 3 | 145,925 | $6.35 |
  
--**Total estimate:** $30.94
-+**Total estimate:** $25.49
+-**Total estimate:** $33.58
++**Total estimate:** $30.94
+diff --git a/crates/dateutil-port-core/src/tz_core/local.rs b/crates/dateutil-port-core/src/tz_core/local.rs
+new file mode 100644
+index 0000000..6115ffb
+--- /dev/null
++++ b/crates/dateutil-port-core/src/tz_core/local.rs
+@@ -0,0 +1,521 @@
++//! The host's local zone as glibc and Python's `time` module see it: the `TZ` variable (read
++//! at call time), TZif files and POSIX `TZ` strings.
++
++use std::sync::{Arc, Mutex};
++use std::time::{SystemTime, UNIX_EPOCH};
++
++const ZONEINFO: &str = "/usr/share/zoneinfo";
++const LOCALTIME: &str = "/etc/localtime";
++/// `time.c`'s `YEAR`: `(365 * 24 + 6) * 3600`.
++const YEAR_SECS: i64 = (365 * 24 + 6) * 3600;
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++enum DayRule {
++    /// `Jn`: 1..=365, February 29 never counted.
++    Julian(i64),
++    /// `n`: 0..=365, February 29 counted.
++    Zero(i64),
++    /// `Mm.w.d`.
++    Month(i64, i64, i64),
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++struct Rule {
++    day: DayRule,
++    time: i64,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++struct Dst {
++    name: String,
++    /// Seconds east of UTC.
++    offset: i64,
++    start: Rule,
++    end: Rule,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++struct Posix {
++    std_name: String,
++    /// Seconds east of UTC.
++    std_offset: i64,
++    dst: Option<Dst>,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++struct TypeInfo {
++    offset: i64,
++    is_dst: bool,
++    name: String,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++enum Rules {
++    Posix(Posix),
++    File {
++        trans: Vec<i64>,
++        idx: Vec<usize>,
++        types: Vec<TypeInfo>,
++        footer: Option<Posix>,
++    },
++}
++
++fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
++    let y = if m <= 2 { y - 1 } else { y };
++    let era = y.div_euclid(400);
++    let yoe = y.rem_euclid(400);
++    let mp = (m + 9) % 12;
++    let doy = (153 * mp + 2) / 5 + d - 1;
++    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
++    era * 146_097 + doe - 719_468
++}
++
++fn year_of_days(days: i64) -> i64 {
++    let z = days + 719_468;
++    let era = z.div_euclid(146_097);
++    let doe = z.rem_euclid(146_097);
++    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
++    let y = yoe + era * 400;
++    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
++    let mp = (5 * doy + 2) / 153;
++    if mp >= 10 {
++        y + 1
++    } else {
++        y
++    }
++}
++
++fn is_leap(y: i64) -> bool {
++    y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
++}
++
++fn days_in_month(y: i64, m: i64) -> i64 {
++    match m {
++        2 if is_leap(y) => 29,
++        2 => 28,
++        4 | 6 | 9 | 11 => 30,
++        _ => 31,
++    }
++}
++
++impl Rule {
++    /// UTC timestamp of the transition in `year`, given the offset (east) in effect before it.
++    fn at(&self, year: i64, before: i64) -> i64 {
++        let jan1 = days_from_civil(year, 1, 1);
++        let days = match self.day {
++            DayRule::Julian(n) => jan1 + n - 1 + i64::from(is_leap(year) && n >= 60),
++            DayRule::Zero(n) => jan1 + n,
++            DayRule::Month(m, w, d) => {
++                let first = days_from_civil(year, m, 1);
++                let wd = (first + 4).rem_euclid(7);
++                let mut day = 1 + (d - wd).rem_euclid(7) + (w - 1) * 7;
++                let dim = days_in_month(year, m);
++                while day > dim {
++                    day -= 7;
++                }
++                first + day - 1
++            }
++        };
++        days * 86_400 + self.time - before
++    }
++}
++
++struct Cursor<'a> {
++    s: &'a [u8],
++    pos: usize,
++}
++
++impl Cursor<'_> {
++    fn peek(&self) -> Option<u8> {
++        self.s.get(self.pos).copied()
++    }
++
++    fn eat(&mut self, b: u8) -> bool {
++        if self.peek() == Some(b) {
++            self.pos += 1;
++            true
++        } else {
++            false
++        }
++    }
++
++    fn number(&mut self) -> Option<i64> {
++        let start = self.pos;
++        let mut n: i64 = 0;
++        while let Some(b) = self.peek().filter(u8::is_ascii_digit) {
++            n = n.checked_mul(10)?.checked_add(i64::from(b - b'0'))?;
++            self.pos += 1;
++        }
++        (self.pos > start).then_some(n)
++    }
++
++    fn name(&mut self) -> Option<String> {
++        let start = self.pos;
++        if self.eat(b'<') {
++            let from = self.pos;
++            while self.peek().is_some_and(|b| b != b'>') {
++                self.pos += 1;
++            }
++            let end = self.pos;
++            if !self.eat(b'>') {
++                return None;
++            }
++            let bytes = self.s.get(from..end)?;
++            return Some(String::from_utf8_lossy(bytes).into_owned());
++        }
++        while self.peek().is_some_and(|b| b.is_ascii_alphabetic()) {
++            self.pos += 1;
++        }
++        if self.pos - start < 3 {
++            return None;
++        }
++        let bytes = self.s.get(start..self.pos)?;
++        Some(String::from_utf8_lossy(bytes).into_owned())
++    }
++
++    /// `[+-]hh[:mm[:ss]]` in seconds, sign as written.
++    fn hms(&mut self) -> Option<i64> {
++        let neg = if self.eat(b'-') {
++            true
++        } else {
++            self.eat(b'+');
++            false
++        };
++        let mut secs = self.number()?.checked_mul(3600)?;
++        if self.eat(b':') {
++            secs += self.number()?.checked_mul(60)?;
++            if self.eat(b':') {
++                secs += self.number()?;
++            }
++        }
++        Some(if neg { -secs } else { secs })
++    }
++
++    fn rule(&mut self) -> Option<Rule> {
++        let day = if self.eat(b'M') {
++            let m = self.number()?;
++            if !self.eat(b'.') {
++                return None;
++            }
++            let w = self.number()?;
++            if !self.eat(b'.') {
++                return None;
++            }
++            let d = self.number()?;
++            if !(1..=12).contains(&m) || !(1..=5).contains(&w) || !(0..=6).contains(&d) {
++                return None;
++            }
++            DayRule::Month(m, w, d)
++        } else if self.eat(b'J') {
++            let n = self.number()?;
++            if !(1..=365).contains(&n) {
++                return None;
++            }
++            DayRule::Julian(n)
++        } else {
++            let n = self.number()?;
++            if n > 365 {
++                return None;
++            }
++            DayRule::Zero(n)
++        };
++        let time = if self.eat(b'/') { self.hms()? } else { 7200 };
++        Some(Rule { day, time })
++    }
++}
++
++fn parse_posix(s: &str) -> Option<Posix> {
++    let mut c = Cursor {
++        s: s.as_bytes(),
++        pos: 0,
++    };
++    let std_name = c.name()?;
++    let std_offset = -c.hms()?;
++    if c.peek().is_none() {
++        return Some(Posix {
++            std_name,
++            std_offset,
++            dst: None,
++        });
++    }
++    let Some(name) = c.name() else {
++        return Some(Posix {
++            std_name,
++            std_offset,
++            dst: None,
++        });
++    };
++    let offset = match c.peek() {
++        None | Some(b',') => std_offset + 3600,
++        Some(_) => -c.hms()?,
++    };
++    let (start, end) = if c.eat(b',') {
++        let start = c.rule()?;
++        if !c.eat(b',') {
++            return None;
++        }
++        (start, c.rule()?)
++    } else {
++        let mut d = Cursor {
++            s: b"M3.2.0,M11.1.0",
++            pos: 0,
++        };
++        let start = d.rule()?;
++        d.eat(b',');
++        (start, d.rule()?)
++    };
++    Some(Posix {
++        std_name,
++        std_offset,
++        dst: Some(Dst {
++            name,
++            offset,
++            start,
++            end,
++        }),
++    })
++}
++
++impl Posix {
++    fn at(&self, ts: i64) -> TypeInfo {
++        let std = || TypeInfo {
++            offset: self.std_offset,
++            is_dst: false,
++            name: self.std_name.clone(),
++        };
++        let Some(dst) = &self.dst else {
++            return std();
++        };
++        let year = year_of_days((ts + self.std_offset).div_euclid(86_400));
++        let s = dst.start.at(year, self.std_offset);
++        let e = dst.end.at(year, dst.offset);
++        let in_dst = if s < e {
++            ts >= s && ts < e
++        } else {
++            ts >= s || ts < e
++        };
++        if in_dst {
++            TypeInfo {
++                offset: dst.offset,
++                is_dst: true,
++                name: dst.name.clone(),
++            }
++        } else {
++            std()
++        }
++    }
++}
++
++fn be(data: &[u8], pos: usize, n: usize) -> Option<i64> {
++    let b = data.get(pos..pos.checked_add(n)?)?;
++    let mut v: i64 = 0;
++    for &x in b {
++        v = (v << 8) | i64::from(x);
++    }
++    if n == 4 {
++        v = i64::from(i32::try_from(v - if v >= 1 << 31 { 1 << 32 } else { 0 }).ok()?);
++    }
++    Some(v)
++}
++
++fn parse_tzif(data: &[u8]) -> Option<Rules> {
++    if data.get(..4)? != b"TZif" {
++        return None;
++    }
++    let version = *data.get(4)?;
++    let counts = |base: usize| -> Option<[usize; 6]> {
++        let mut out = [0usize; 6];
++        for (i, slot) in out.iter_mut().enumerate() {
++            *slot = usize::try_from(be(data, base + 20 + 4 * i, 4)?).ok()?;
++        }
++        Some(out)
++    };
++    let block_len = |c: &[usize; 6], tsize: usize| {
++        let [isut, isstd, leap, time, typ, chars] = *c;
++        time * tsize + time + typ * 6 + chars + leap * (tsize + 4) + isstd + isut
++    };
++    let c1 = counts(0)?;
++    let (base, tsize, c) = if version >= b'2' {
++        let second = 44 + block_len(&c1, 4);
++        (second, 8, counts(second)?)
++    } else {
++        (0, 4, c1)
++    };
++    let [_, _, _, timecnt, typecnt, charcnt] = c;
++    let mut pos = base + 44;
++    let mut trans = Vec::new();
++    for i in 0..timecnt {
++        let raw = if tsize == 8 {
++            let b = data.get(pos + 8 * i..pos + 8 * i + 8)?;
++            i64::from_be_bytes(b.try_into().ok()?)
++        } else {
++            be(data, pos + 4 * i, 4)?
++        };
++        trans.push(raw);
++    }
++    pos += timecnt * tsize;
++    let mut idx = Vec::new();
++    for i in 0..timecnt {
++        idx.push(usize::from(*data.get(pos + i)?));
++    }
++    pos += timecnt;
++    let types_at = pos;
++    let chars_at = types_at + typecnt * 6;
++    let chars = data.get(chars_at..chars_at + charcnt)?;
++    let mut types = Vec::new();
++    for i in 0..typecnt {
++        let off = be(data, types_at + 6 * i, 4)?;
++        let is_dst = *data.get(types_at + 6 * i + 4)? != 0;
++        let ab = usize::from(*data.get(types_at + 6 * i + 5)?);
++        let tail = chars.get(ab..)?;
++        let end = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
++        let name = String::from_utf8_lossy(tail.get(..end)?).into_owned();
++        types.push(TypeInfo {
++            offset: off,
++            is_dst,
++            name,
++        });
++    }
++    let mut footer = None;
++    if tsize == 8 {
++        let after = base + 44 + block_len(&c, 8);
++        let rest = data.get(after..)?;
++        let rest = rest.strip_prefix(b"\n")?;
++        let end = rest.iter().position(|&b| b == b'\n')?;
++        let text = String::from_utf8_lossy(rest.get(..end)?).into_owned();
++        footer = parse_posix(&text);
++    }
++    Some(Rules::File {
++        trans,
++        idx,
++        types,
++        footer,
++    })
++}
++
++fn utc_rules() -> Rules {
++    Rules::Posix(Posix {
++        std_name: "UTC".to_string(),
++        std_offset: 0,
++        dst: None,
++    })
++}
++
++fn read_zone(path: &str) -> Option<Rules> {
++    let data = std::fs::read(path).ok()?;
++    parse_tzif(&data)
++}
++
++fn load(tz: Option<&str>) -> Rules {
++    let utc = utc_rules();
++    let Some(raw) = tz else {
++        return read_zone(LOCALTIME).unwrap_or(utc);
++    };
++    if raw.is_empty() {
++        return utc;
++    }
++    let (colon, name) = match raw.strip_prefix(':') {
++        Some(rest) => (true, rest),
++        None => (false, raw),
++    };
++    let path = if name.starts_with('/') {
++        name.to_string()
++    } else {
++        format!("{ZONEINFO}/{name}")
++    };
++    if !name.is_empty() {
++        if let Some(r) = read_zone(&path) {
++            return r;
++        }
++    }
++    if colon {
++        return utc;
++    }
++    parse_posix(name).map_or(utc, Rules::Posix)
++}
++
++impl Rules {
++    fn at(&self, ts: i64) -> TypeInfo {
++        match self {
++            Rules::Posix(p) => p.at(ts),
++            Rules::File {
++                trans,
++                idx,
++                types,
++                footer,
++            } => {
++                let fallback = || TypeInfo {
++                    offset: 0,
++                    is_dst: false,
++                    name: "UTC".to_string(),
++                };
++                let n = trans.partition_point(|&t| t <= ts);
++                if n == 0 {
++                    let first = types.iter().find(|t| !t.is_dst).or_else(|| types.first());
++                    return first.cloned().unwrap_or_else(fallback);
++                }
++                if n == trans.len() {
++                    if let Some(f) = footer {
++                        return f.at(ts);
++                    }
++                }
++                idx.get(n - 1)
++                    .and_then(|&i| types.get(i))
++                    .cloned()
++                    .unwrap_or_else(fallback)
++            }
++        }
++    }
++}
++
++type Cache = Mutex<Option<(Option<String>, Arc<Rules>)>>;
++static CACHE: Cache = Mutex::new(None);
++
++fn current_rules() -> Arc<Rules> {
++    let tz = std::env::var_os("TZ").map(|v| v.to_string_lossy().into_owned());
++    let Ok(mut guard) = CACHE.lock() else {
++        return Arc::new(load(tz.as_deref()));
++    };
++    if let Some((key, rules)) = guard.as_ref() {
++        if *key == tz {
++            return Arc::clone(rules);
++        }
++    }
++    let rules = Arc::new(load(tz.as_deref()));
++    *guard = Some((tz, Arc::clone(&rules)));
++    rules
++}
++
++/// `floor(x)` as `i64`, or `None` when out of range.
++pub fn floor_to_i64(x: f64) -> Option<i64> {
++    use num_traits::ToPrimitive;
++    x.floor().to_i64()
++}
++
++/// `time.localtime(ts).tm_isdst != 0` in the current local zone.
++pub fn local_isdst_at(ts: i64) -> bool {
++    current_rules().at(ts).is_dst
++}
++
++/// `time.timezone`, `altzone`, `daylight` and `tzname` as Python computes them on glibc.
++pub(super) fn current_zone() -> super::LocalZone {
++    let rules = current_rules();
++    let now = SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
++    let t = (now / YEAR_SECS) * YEAR_SECS;
++    let jan = rules.at(t);
++    let jul = rules.at(t + YEAR_SECS / 2);
++    let (janzone, julyzone) = (-jan.offset, -jul.offset);
++    let (timezone, altzone, names) = if janzone < julyzone {
++        (julyzone, janzone, (jul.name, jan.name))
++    } else {
++        (janzone, julyzone, (jan.name, jul.name))
++    };
++    super::LocalZone {
++        timezone,
++        altzone,
++        daylight: janzone != julyzone,
++        tzname: names,
++    }
++}
+diff --git a/crates/dateutil-port-core/src/tz_core/mod.rs b/crates/dateutil-port-core/src/tz_core/mod.rs
+index 734a44e..bceda54 100644
+--- a/crates/dateutil-port-core/src/tz_core/mod.rs
++++ b/crates/dateutil-port-core/src/tz_core/mod.rs
+@@ -1,6 +1,10 @@
+ //! Pure logic for the `tz` core classes: Python-style argument binding for the
+ //! factory metaclasses' `__call__` and `repr` formatting.
+ 
++mod local;
++
++pub use local::{floor_to_i64, local_isdst_at};
++
+ use crate::error::{DateutilError, Result};
+ 
+ /// Where a bound parameter's value comes from.
+@@ -131,14 +135,9 @@ pub struct LocalZone {
+ }
+ 
+ impl LocalZone {
+-    /// The host zone of the gate image: UTC.
++    /// The local zone as `time` reports it now: reads `TZ` (or `/etc/localtime`) at call time.
+     pub fn host() -> Self {
+-        LocalZone {
+-            timezone: 0,
+-            altzone: 0,
+-            daylight: false,
+-            tzname: ("UTC".to_string(), "UTC".to_string()),
+-        }
++        local::current_zone()
+     }
+ }
+ 
 diff --git a/crates/dateutil-port-core/src/tz_file/tzstr.rs b/crates/dateutil-port-core/src/tz_file/tzstr.rs
 index c729c35..622c35c 100644
 --- a/crates/dateutil-port-core/src/tz_file/tzstr.rs
@@ -130,7 +630,7 @@ index c729c35..622c35c 100644
      }
  
 diff --git a/crates/dateutil-port-py/src/lib.rs b/crates/dateutil-port-py/src/lib.rs
-index eac9372..77cb8a5 100644
+index eac9372..7f9f0fd 100644
 --- a/crates/dateutil-port-py/src/lib.rs
 +++ b/crates/dateutil-port-py/src/lib.rs
 @@ -44,6 +44,11 @@ fn module_init(module: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -154,7 +654,7 @@ index eac9372..77cb8a5 100644
      ] {
          module.add(name, m)?;
      }
-@@ -60,7 +67,15 @@ fn module_init(module: &Bound<'_, PyModule>) -> PyResult<()> {
+@@ -60,19 +67,18 @@ fn module_init(module: &Bound<'_, PyModule>) -> PyResult<()> {
      module.add("tz.tz", &tz_tz)?;
      module.add("parser.isoparser", &isoparser)?;
      module.add("zoneinfo.rebuild", &rebuild)?;
@@ -166,16 +666,22 @@ index eac9372..77cb8a5 100644
 +    // Registered first so `__all__` (set last) lists only the original's names; `zoneinfo`
 +    // is importable but, as in the original, not part of `__all__`.
 +    portwright_submodules::register_submodules(module)?;
-+    // `zoneinfo` must be listed: the package shim only copies names from `__all__`, and
-+    // `dateutil.zoneinfo` has to be an attribute (see out/differences).
      module.add(
          "__all__",
-         vec![
-@@ -73,6 +88,5 @@ fn module_init(module: &Bound<'_, PyModule>) -> PyResult<()> {
-             "zoneinfo",
-         ],
+-        vec![
+-            "easter",
+-            "parser",
+-            "relativedelta",
+-            "rrule",
+-            "tz",
+-            "utils",
+-            "zoneinfo",
+-        ],
++        vec!["easter", "parser", "relativedelta", "rrule", "tz", "utils"],
      )?;
 -    portwright_submodules::register_submodules(module)?;
++    // Names the original's root has outside `__all__`; the package shim copies them.
++    module.setattr("__wrapper_names__", ("__version__", "zoneinfo"))?;
      Ok(())
  }
 diff --git a/crates/dateutil-port-py/src/mods/easter.rs b/crates/dateutil-port-py/src/mods/easter.rs
@@ -425,6 +931,30 @@ index cc0fff3..e84543d 100644
                      if run.batches > 0 {
                          if let Some(msg) = &run.bad_interval {
                              return Err(PyTypeError::new_err(msg.clone()));
+diff --git a/crates/dateutil-port-py/src/mods/tz_core.rs b/crates/dateutil-port-py/src/mods/tz_core.rs
+index b49fdde..c3ab128 100644
+--- a/crates/dateutil-port-py/src/mods/tz_core.rs
++++ b/crates/dateutil-port-py/src/mods/tz_core.rs
+@@ -946,10 +946,16 @@ fn local_is_ambiguous<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'p
+ }
+ 
+ fn local_naive_is_dst<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py>> {
+-    // `time.localtime(timestamp + time.timezone).tm_isdst`; the host zone (UTC) never has DST.
++    // `time.localtime(timestamp + time.timezone).tm_isdst`, floored like CPython.
+     let ts = datetime_to_timestamp(py, v(a, 1)?)?;
+-    let _ = ts.add(LocalZone::host().timezone)?;
+-    Ok(0_i64.into_pyobject(py)?.into_any())
++    let shifted: f64 = ts.add(LocalZone::host().timezone)?.extract()?;
++    let Some(secs) = dateutil_port_core::tz_core::floor_to_i64(shifted) else {
++        return Err(pyo3::exceptions::PyOverflowError::new_err(
++            "timestamp out of range for platform time_t",
++        ));
++    };
++    let isdst = dateutil_port_core::tz_core::local_isdst_at(secs);
++    Ok(i64::from(isdst).into_pyobject(py)?.into_any())
+ }
+ 
+ fn local_isdst<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py>> {
 diff --git a/crates/dateutil-port-py/src/mods/tz_file.rs b/crates/dateutil-port-py/src/mods/tz_file.rs
 index 7b380af..bb14606 100644
 --- a/crates/dateutil-port-py/src/mods/tz_file.rs

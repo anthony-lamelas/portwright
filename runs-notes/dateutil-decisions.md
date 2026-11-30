@@ -356,3 +356,27 @@ repeated agent work.
 - 21:44 UTC: the attempt passes the differential (119,551 calls) and 4337/4352 upstream tests. 14 block:
   4 zoneinfo import tests (lazy import, direct, from, star) and 10 tzfile/zoneinfo TZPATH/tzdata tests.
   The tzlocal/TZ and version/star tests are fixed. No harness cause seen; extended round 3 is running.
+
+## Final report, second run of final_parity (ended 22:28 UTC, 2026-11-30)
+
+**Result: still not conforming.** After `--redo port`, final_parity ran 5 rounds, the arbiter took a turn,
+and 5 extended rounds followed; all were rejected. `ports/dateutil` is refreshed with main (now including
+the harness package root, #120) and the newer unmerged attempt (f1737bc; see UNMERGED.md).
+
+**The unmerged attempt:** no differences across 119,551 calls, and 4337/4352 upstream tests pass (up from
+4314). Fixed since the first report: the tzlocal/TZ tests, `__version__`, `__all__` and the star import.
+Still failing (held as crucial): 4 zoneinfo import tests, 9 tzfile TZPATH/no-tzdata tests, and
+`test_zoneinfofile_no_tzdata`. The last rounds were short (~$0.06–0.11 each), so the debuggers had
+stopped making progress on these.
+
+**Main** still has the 17 differences listed in the first report, since no attempt merged.
+Upstream, holdout, fuzz and 3.13 never ran on main.
+
+**Approved differences:** none. The arbiter's three turns approved none either.
+
+**Sessions and cost (whole run):** 47 sessions, ~$33.58: porter 13 / $16.32, debugger 26 / $9.94,
+test_writer 3 / $6.35, planner 1 / $0.49, domain_reviewer 1 / $0.28, arbiter 3 / $0.20. The second
+final_parity run cost ~$2.6.
+
+**Wall-clock time:** 32h36m for the first run (about 15h running), plus 2h13m for this one
+(20:15–22:28).
