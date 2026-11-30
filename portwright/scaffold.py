@@ -40,6 +40,43 @@ pub fn register_submodules(root: &Bound<'_, PyModule>) -> PyResult<()> {
 """
 
 
+# The package root a port ships (open item AD, #120). maturin's own __init__.py re-exports
+# only the compiled module's __all__, so a port could never give its package a __version__,
+# an importable submodule kept out of __all__, or a module __getattr__, as dateutil's root
+# has. This one also copies the names the compiled module lists in __wrapper_names__, and
+# does nothing else. The integrity gate accepts it only as written, and maturin packs it
+# through python-source.
+PACKAGE_ROOT_DIR = "python"
+
+
+def package_root(module: str) -> str:
+    """The text of a port's ``<module>/__init__.py``."""
+    return f'''"""Written by Portwright. The integrity gate accepts this file only unchanged.
+
+The package root of a Rust port: it copies names from the compiled module and runs nothing
+else. The port decides what the package shows: its __all__, as maturin's own root does, and
+the names in __wrapper_names__, such as __version__, submodules or a module __getattr__.
+"""
+from . import {module} as _portwright_native
+from .{module} import *
+
+__doc__ = _portwright_native.__doc__
+if hasattr(_portwright_native, "__all__"):
+    __all__ = _portwright_native.__all__
+# Never the import machinery's own names: a __path__ from elsewhere would load another
+# package's Python as this package's submodules.
+globals().update({{_name: getattr(_portwright_native, _name)
+                  for _name in getattr(_portwright_native, "__wrapper_names__", ())
+                  if _name not in ("__path__", "__spec__", "__loader__", "__name__", "__package__",
+                                   "__file__", "__cached__", "__builtins__")}})
+del _portwright_native
+'''
+
+
+def package_root_path(py_crate: str, module: str) -> str:
+    return f"crates/{py_crate}/{PACKAGE_ROOT_DIR}/{module}/__init__.py"
+
+
 def crate_names(lib: str) -> tuple[str, str]:
     """Port crates use their own names, so they can't be mistaken for official ones."""
     safe = lib.replace("_", "-")
@@ -118,6 +155,7 @@ description = "Experimental, unofficial Rust port of {lib}."
 
 [tool.maturin]
 module-name = "{module}"
+python-source = "{PACKAGE_ROOT_DIR}"
 """,
         f"crates/{py}/src/lib.rs": f"""//! Thin Python layer over {core}. Python-specific behavior belongs here.
 #![forbid(unsafe_code)]
@@ -133,6 +171,7 @@ fn module_init(_module: &Bound<'_, PyModule>) -> PyResult<()> {{
     }
     files[f"crates/{core}/src/lib.rs"] += "\n/// Replaced when the port begins.\npub struct Placeholder;\n"
     files[f"crates/{py}/src/{SUBMODULES_FILE}"] = SUBMODULES_RS
+    files[package_root_path(py, module)] = package_root(module)
     for relative, content in files.items():
         path = port / relative
         path.parent.mkdir(parents=True, exist_ok=True)

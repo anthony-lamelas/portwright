@@ -25,6 +25,7 @@ Write short notes, because other sessions pay to read them:
 ## Rules
 
 - Don't special-case inputs you've seen failing. Find the general behavior. Held-back inputs exist to catch this.
+- The package root, `crates/<bindings>/python/<module>/__init__.py`, is written by the harness: don't edit it. It shows the compiled module's `__all__`, as maturin does. To give the package root names that the original's root has outside `__all__`, set `__wrapper_names__` on the compiled module to a tuple of them. That covers `__version__`, a submodule, or a module-level `__getattr__` that loads submodules lazily.
 - Don't try to change, skip, or get around a check. If a check looks wrong, say so in your notes.
 - You have no network except the crate registry. Approved crates: indexmap, num-bigint, num-integer, num-traits, num-rational, regex, fancy-regex, chrono, rust_decimal, bigdecimal, thiserror, once_cell, smallvec, memchr, itertools, unicode-segmentation, unicode-normalization, criterion, proptest, pyo3, libfuzzer-sys, arbitrary, aho-corasick, regex-syntax, regex-automata, bstr, bitflags, hashbrown, phf, ryu, unicode-width, unicode-xid, unicode-ident, unicase, serde, serde_json, base64, percent-encoding, encoding_rs.
 - End with a two-line summary of what you did and what's unfinished. Be accurate: the harness verifies it anyway.
