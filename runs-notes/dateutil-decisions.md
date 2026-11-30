@@ -350,3 +350,9 @@ repeated agent work.
   all 17 differential differences. Keepalive runs in the background, with a 2-hour fallback check.
 - The 7 import tests can now be fixed through `__wrapper_names__` (this resolves open item AD). The 17
   TZ/TZPATH/tzdata tests remain port work under D6.
+- 20:18–21:22 UTC: rounds 1–5 (sessions 47–51, ~$1.2) took upstream from 4314 to 4317 and were rejected.
+  The arbiter (session 52) approved nothing again: a checklist ruling, plus a hold for anything still
+  failing. The extended rounds started at 21:29 from the newer rejected attempt (2af06daae).
+- 21:44 UTC: the attempt passes the differential (119,551 calls) and 4337/4352 upstream tests. 14 block:
+  4 zoneinfo import tests (lazy import, direct, from, star) and 10 tzfile/zoneinfo TZPATH/tzdata tests.
+  The tzlocal/TZ and version/star tests are fixed. No harness cause seen; extended round 3 is running.
