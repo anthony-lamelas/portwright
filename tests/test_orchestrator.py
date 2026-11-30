@@ -298,3 +298,30 @@ def test_any_library_can_ask_for_the_domain_review(source):
     porter._phase_intake()
     porter._phase_checks()
     assert not any(call.startswith("domain_reviewer") for call in plain.calls)
+
+
+def test_the_arbiter_accepts_a_librarys_domain_review_so_the_run_doesnt_stop(source):
+    """dateutil's run sat stopped for hours on a review a person could only accept (#102)."""
+    agents = FakeAgents()
+    agents.domain_leaks = [{"api": "slug", "input": "slug(obj)", "reaches": "obj.__str__", "suggestion": "imitate"}]
+    agents.arbitration = {"decisions": [
+        {"action": "rule", "value": "Call the caller's __str__ as the original does.", "reason": "the gap"},
+        {"action": "accept_domain", "value": "", "reason": "an ordinary library's gaps can only be ruled on"},
+    ]}
+    config = make_config(source, "domain-arbiter", domain_review=True)
+    porter = Porter(config, agents)
+    porter._phase_intake()
+    porter._phase_checks()  # no stop
+    assert porter.run_state.read()["domain_review_accepted"]
+    assert porter.run_state.read()["gates"]["domain_review"]["passed"]
+    writer = next(p for c, p in zip(agents.calls, agents.prompts) if c.startswith("test_writer"))
+    assert "Call the caller's __str__ as the original does." in writer
+    # Asking a person brings the stop back.
+    held = FakeAgents()
+    held.domain_leaks = agents.domain_leaks
+    held.arbitration = agents.arbitration
+    porter = Porter(make_config(source, "domain-ask", domain_review=True, arbitrations=0), held)
+    porter._phase_intake()
+    with pytest.raises(Exception, match="gaps a person should look at"):
+        porter._phase_checks()
+    assert not any(call.startswith("arbiter") for call in held.calls)
