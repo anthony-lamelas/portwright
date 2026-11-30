@@ -220,3 +220,16 @@ image was intact. The run resumed from checks at 16:25 UTC.
   trying the fix.
 - Side effect: `grant` renamed all four answered requests from `done-` to `granted-`, including
   tz_core's, which D3 answered with a ruling, not a grant. It's cosmetic, so I left it.
+
+## Paused (03:16 UTC, 2026-11-30)
+- The user asked, through the parent session, to pause all ports. I stopped the run with
+  `kill -TERM` on the Python pid. The cleanup ran and no containers are left. The 03:20 check-in and
+  the background sampler are cancelled.
+- State: all 9 tasks are merged. The run was in final_parity round 1 (session 34), after the D4 grant of
+  lib.rs. main_integrity, rust_quality, license and build pass; main_differential still shows 17 kinds,
+  because debugger fixes aren't merged until they pass. main_upstream_tests, holdouts, fuzz and the
+  3.13 differential haven't run yet.
+- Resume, from the repo root as root (as-porter runs it as ubuntu):
+  `portwright-start-docker; nohup setsid as-porter .venv/bin/python -m portwright.cli run --run-dir runs/dateutil --lib dateutil --module dateutil --source target/src/dateutil --package src/dateutil --tests tests --url https://github.com/dateutil/dateutil --domain-review --vendor pc_re=pycompat/ports/pc_re/crates/pc-re-port-core --vendor pc_datetime=pycompat/ports/pc_datetime/crates/pc-datetime-port-core --max-agents 2 --also-python 3.13 --wait >> runs/dateutil.out 2>&1 < /dev/null &`
+  This is a plain resume, with no --redo. Keep a background task running in this session while the run
+  goes, or the VM tends to reboot.
