@@ -77,6 +77,7 @@ class FakeAgents:
         }
         self.behaviors = behaviors or {}
         self.domain_leaks: list[dict] = []
+        self.arbitration: dict | None = None  # what the arbiter writes; None writes nothing (hold everything)
 
     def run(self, session: AgentSession) -> AgentResult:
         self.calls.append(f"{session.role}:{session.scratch.name}")
@@ -120,6 +121,10 @@ class FakeAgents:
     def domain_reviewer(self, session):
         (mount(session, "/work/out") / "domain.json").write_text(json.dumps({"leaks": self.domain_leaks}))
         (mount(session, "/work/out") / "domain.md").write_text(f"{len(self.domain_leaks)} gaps\n")
+
+    def arbiter(self, session):
+        if self.arbitration is not None:
+            (mount(session, "/work/out") / "arbitration.json").write_text(json.dumps(self.arbitration))
 
     def cleanup(self, session):
         pass
