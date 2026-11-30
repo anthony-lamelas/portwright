@@ -32,6 +32,18 @@ under "Held for a person".
 - **Why:** engine blocked after 5 attempts, with about 108 kinds of difference left (down from 132). Most are in the already merged sql APIs (`TokenList.token_index` returns where the original raises, `token_next_by`/`token_prev` results and TypeError text, `NameAliasMixin.get_alias` raising). The sql gate set aside every call built with `sqlparse.parse` (#111), so those bugs first surface in engine, the task that ports `parse`, and engine's attempt budget had to absorb them.
 - **Alternative rejected:** approving them. They are different results and exception types on ordinary input, so they are crucial. A few are only CPython's TypeError wording (`+=` vs `+`), which would be harmless, but the port should fix those first.
 
+### 3. Approved the native grouping module's repr (2026-11-30 15:50 UTC)
+
+- **Command:** `as-porter .venv/bin/python -m portwright.cli approve --run-dir runs/sqlparse "engine.grouping outcome.value.repr"`
+- **Why:** the original's repr is `<module 'sqlparse.engine.grouping' from '<path>/grouping.py'>`; the port's compiled submodule has no source file, so its repr has no `from` part. It's a host artifact nobody parses. Three debugger attempts proposed it and none could fix it without inventing a fake path.
+- **Alternative rejected:** giving the module a made-up `__file__`, which would mislead anything that reads it.
+
+### 4. Reopened engine again with 4 more attempts, with a diagnosis (2026-11-30 15:50 UTC)
+
+- **Command:** `as-porter .venv/bin/python -m portwright.cli retry --run-dir runs/sqlparse --task engine --attempts 4 --reason "A full gate of attempt 10 found 518 kinds: 515 are one cause ..."`
+- **Why:** engine blocked again after 10 attempts. I ran its gate by hand on attempt 10's code (seed + 12345): 518 kinds, of which 515 are one cause. A missing attribute's AttributeError text says `'builtins.Token' object has no attribute ...` where the original says `'Token' object ...`; type and everything else match. Two debuggers tried to change PyO3's dotted type name and couldn't. A `__getattr__` that raises the original's exact message looks like a small, real fix, so the reason now says so. The other two are real: `Identifier.get_array_indices` and `Statement.get_type` called unbound on another sql class raise where the original returns.
+- **Alternatives rejected:** approving the 515. It's only CPython message text, so it would be harmless, but there's no pattern approval: each difference has its own signature through its input expression, and new inputs would bring new ones. Fixing the port is also within reach. If the fix fails, this stays held as a harmless difference, with a note that approval needs a pattern-level rule.
+
 ## Held for a person
 
 (none yet)
