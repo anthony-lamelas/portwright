@@ -408,3 +408,19 @@ def test_a_merge_conflict_doesnt_use_up_an_attempt(tmp_path):
     assert board.claim("a", "w")
     board.finish("a", CONFLICT, "conflict in lib.rs")
     assert board.tasks()["a"]["status"] == BLOCKED, "endless races still stop"
+
+
+def test_commit_before_scaffold_never_reaches_an_enclosing_repository(tmp_path):
+    """A run that stops at intake has no port repository yet. Its report commit must not
+    land in a repository above it, such as the checkout the run directory lives in (#105)."""
+    outer = tmp_path / "outer"
+    port = outer / "runs" / "lib" / "port"
+    port.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(outer)], check=True)
+    (outer / "mine.txt").write_text("someone else's work\n")
+    (port / "CONFORMANCE.md").write_text("report\n")
+    workspaces = Workspaces(port, tmp_path / "worktrees")
+    assert workspaces.commit(port, "Add conformance report") is False
+    staged = subprocess.run(["git", "-C", str(outer), "status", "--porcelain"], capture_output=True, text=True).stdout
+    assert "A " not in staged
+    assert subprocess.run(["git", "-C", str(outer), "rev-parse", "HEAD"], capture_output=True).returncode != 0

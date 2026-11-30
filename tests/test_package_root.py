@@ -124,7 +124,7 @@ def test_an_installed_package_root_passes_the_site_check(tmp_path):
     site = fake_site(tmp_path)
     (site / "textkit" / "__init__.py").write_text(package_root("textkit"))
     assert site_problems(site, "textkit") == []
-    (site / "textkit" / "__init__.py").write_text(package_root("textkit").replace("del _portwright_native", "import os"))
+    (site / "textkit" / "__init__.py").write_text(package_root("textkit").replace("    pass\n", "    import os\n", 1))
     assert site_problems(site, "textkit") == ["textkit/__init__.py: the wheel may only hold the compiled module and its metadata"]
 
 
@@ -176,3 +176,60 @@ def test_redo_recovers_the_kept_attempt_of_a_run_from_before_the_carry(tmp_path)
     assert porter.run_state.read()["fix_carry"]["final_parity"]["revision"] == kept
     assert "24 upstream tests fail" in porter.run_state.read()["fix_carry"]["final_parity"]["rejection"]
     assert porter._load_carry("final_parity") == (kept, porter.run_state.read()["fix_carry"]["final_parity"]["rejection"])
+
+
+LAZY_NATIVE = """
+    import sys, types, warnings
+    __all__ = ["tz"]
+    tz = types.ModuleType("pkg.tz")
+    __wrapper_lazy__ = ("zoneinfo",)
+    loads = []
+    def __wrapper_load__(name, stacklevel):
+        # A Python stand-in adds its own frame; compiled code passes stacklevel as it is.
+        warnings.warn("pkg.zoneinfo is deprecated", DeprecationWarning, stacklevel=stacklevel + 1)
+        loads.append(name)
+        module = types.ModuleType("pkg." + name)
+        module.gettz = lambda key: key
+        return module
+"""
+
+# Each case runs in a fresh interpreter, from a file of its own, like dateutil's test_imports.
+LAZY_CASES = {
+    "attribute": "import pkg\nwith warnings.catch_warnings(record=True) as record:\n    warnings.simplefilter('always')\n    assert pkg.zoneinfo is not None\n",
+    "direct": "with warnings.catch_warnings(record=True) as record:\n    warnings.simplefilter('always')\n    import pkg.zoneinfo\n",
+    "from": "with warnings.catch_warnings(record=True) as record:\n    warnings.simplefilter('always')\n    from pkg import zoneinfo\n",
+    "star": "with warnings.catch_warnings(record=True) as record:\n    warnings.simplefilter('always')\n    from pkg.zoneinfo import gettz\n",
+    "after_clean_import": (
+        "import pkg\nfor name in [n for n in sys.modules if n == 'pkg' or n.startswith('pkg.') and n != 'pkg.pkg']:\n"
+        "    del sys.modules[name]\nimport pkg\nimport pkg.tz\n"
+        "with warnings.catch_warnings(record=True) as record:\n    warnings.simplefilter('always')\n    import pkg.zoneinfo\n"
+    ),
+}
+
+
+def test_a_lazy_submodule_loads_on_first_import_and_warns_from_the_importer(tmp_path):
+    """dateutil's test_lazy_import_zoneinfo, test_import_zone_info_{direct,from,star} (#122)."""
+    site = _package(tmp_path, LAZY_NATIVE)
+    for case, body in LAZY_CASES.items():
+        script = tmp_path / f"importer_{case}.py"
+        script.write_text(f"import json, sys, warnings\nsys.path.insert(0, {str(site)!r})\n" + body + textwrap.dedent("""
+            import pkg
+            print(json.dumps({
+                "files": [w.filename for w in record if issubclass(w.category, DeprecationWarning)],
+                "loaded_before": "pkg.zoneinfo" in sys.modules,
+                "loads": sys.modules["pkg.pkg"].loads, "gettz": pkg.zoneinfo.gettz("UTC"),
+                "dir_ok": "_portwright_install" not in vars(pkg),
+            }))
+        """))
+        done = subprocess.run([sys.executable, "-I", str(script)], capture_output=True, text=True)
+        assert done.returncode == 0, (case, done.stderr)
+        seen = json.loads(done.stdout)
+        assert seen["files"] == [str(script)], (case, seen)
+        assert seen["loads"] == ["zoneinfo"], (case, "loaded once, on first import")
+        assert seen["gettz"] == "UTC" and seen["dir_ok"], case
+
+
+def test_lazy_names_arent_imported_with_the_package(tmp_path):
+    site = _package(tmp_path, LAZY_NATIVE)
+    seen = _run(site, "import json, sys, pkg\nprint(json.dumps(['pkg.zoneinfo' in sys.modules, pkg.pkg.loads, 'pkg.tz' in sys.modules]))")
+    assert seen == [False, [], True]

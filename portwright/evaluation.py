@@ -35,6 +35,7 @@ class Project:
     shared: dict = field(default_factory=dict)  # relative path to hash; porters can't change these
     approved_differences: list = field(default_factory=list)
     approved_crates: list = field(default_factory=list)
+    approved_imports: list = field(default_factory=list)  # Python modules approved for the bindings (#107)
     strict_bindings: bool = False
     strict_pyo3: bool = False
 
@@ -174,6 +175,7 @@ def verify(
     integrity = integrity_gate(
         workspace, project.module, core_crate=project.core_crate,
         locked=project.locked, approved_crates=set(project.approved_crates),
+        approved_imports=set(project.approved_imports),
         strict_bindings=project.strict_bindings, bindings_dir=project.py_path, strict_pyo3=project.strict_pyo3,
     )
     shared = _shared_problems(workspace, project.shared)
