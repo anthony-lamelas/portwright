@@ -51,6 +51,12 @@ under "Held for a person".
 - **Alternative rejected:** approving the 253 as misuse of an unbound method. The default rulings require the same exception type even for wrong-type input, and the fix is a reordering.
 - **Open:** a hand-run gate with another seed (seed + 23456) had a check process killed at its 4 GB memory limit, so one generated input blows up memory on one side. The run's own gates haven't hit it. If the full gate does, I'll find the input.
 
+### 6. Reopened engine with 3 more attempts for the last ordering bug (2026-11-30 17:42 UTC)
+
+- **Command:** `as-porter .venv/bin/python -m portwright.cli retry --run-dir runs/sqlparse --task engine --attempts 3 --reason "Attempt 17 left only TokenList.token_next_by ... run the original's argument operations in its exact order ... before touching self ..."`
+- **Why:** the token_next fix worked. Attempt 17's gate left only a few kinds, all in `TokenList.token_next_by`, with the same cause: the original's first line is `idx += 1`, so a string idx raises TypeError before `self` is touched, and the port raises AttributeError. The reason now states the rule for every sql method that takes an index, not one method at a time.
+- **Alternative rejected:** approving them as misuse. The default rulings require the same exception type for wrong-type input, and the fix is mechanical.
+
 ## Held for a person
 
 (none yet)
