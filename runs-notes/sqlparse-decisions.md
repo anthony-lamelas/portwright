@@ -26,6 +26,12 @@ under "Held for a person".
 - **Alternative rejected:** approving the two differences. They are a different exception type on ordinary documented input (custom lexer rules, as sqlparse's docs show), so they are crucial and must be fixed, not approved. Also rejected: `--redo port`, which would throw away the lexer work.
 
 
+### 2. Reopened the blocked engine task with 5 more attempts (2026-11-30 13:45 UTC)
+
+- **Command:** `as-porter .venv/bin/python -m portwright.cli retry --run-dir runs/sqlparse --task engine --attempts 5 --reason "Most remaining differences are in the merged sql code ... deferred ... (#111) ... Fix them in the sql code; match the original's results, exception types and messages."`
+- **Why:** engine blocked after 5 attempts, with about 108 kinds of difference left (down from 132). Most are in the already merged sql APIs (`TokenList.token_index` returns where the original raises, `token_next_by`/`token_prev` results and TypeError text, `NameAliasMixin.get_alias` raising). The sql gate set aside every call built with `sqlparse.parse` (#111), so those bugs first surface in engine, the task that ports `parse`, and engine's attempt budget had to absorb them.
+- **Alternative rejected:** approving them. They are different results and exception types on ordinary input, so they are crucial. A few are only CPython's TypeError wording (`+=` vs `+`), which would be harmless, but the port should fix those first.
+
 ## Held for a person
 
 (none yet)
