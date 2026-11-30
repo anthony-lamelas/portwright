@@ -295,3 +295,47 @@ image was intact. The run resumed from checks at 16:25 UTC.
 - Holding all 24 as crucial: a missing `__version__` is what a dependent's tests catch, and the TZ/TZPATH
   tests are documented runtime settings with different results. Failing upstream tests also can't be
   approved: `approve` takes differential signatures, not test IDs.
+
+## Final report (run ended 15:51 UTC, 2026-11-30)
+
+**Result: not conforming.** `final_parity` still failed after 5 + 5 debugger rounds. The port is in
+`ports/dateutil` (9fcea89), with CONFORMANCE.md, checks/ and the unmerged final attempt (see UNMERGED.md).
+
+**Gates.** upstream_baseline 5061/5061; self_comparison passed (117,247 calls, 251 APIs); coverage 86.3%;
+planted bugs caught 150/150. All 9 tasks merged (easter, relativedelta, tz_core, isoparser, utils, tz_file,
+parser, zoneinfo, rrule). On main: integrity, rust_quality, license and build pass; the differential fails
+with 17 kinds of difference. main_upstream_tests, holdout_tests, fuzz and the Python 3.13 differential never ran.
+The final attempt, unmerged, passes the differential and fails 24 upstream tests (4314/4352 pass).
+(CONFORMANCE.md lists domain_review as FAIL; that's the gate's record from before D2 accepted it.)
+
+**Approved differences:** none. The arbiter approved none either.
+
+**Held (crucial, not approved):**
+- On main, 17 kinds of differential difference:
+  - `easter.easter` with a bad method: the wrong exception type (ValueError for TypeError), a different
+    message, and `easter(2, None)` returns where the original raises.
+  - Pickle round trips of `tzfile`, `ZoneInfoFile`, `isoparser` and `parserinfo` fail.
+  - `relativedelta.__radd__` gives the wrong result.
+  - `rrule` iteration raises the wrong exception type (IndexError for TypeError) and a different message.
+  - `tz.TZFILES` is missing.
+  The unmerged attempt fixes all of these.
+- 24 upstream tests: 7 import/package-surface tests (blocked by the harness, open item AD), 7 tzlocal
+  tests under a changed TZ, and 10 tzfile/zoneinfo tests under a changed TZPATH or a hidden tzdata.
+
+**Harness bugs:** fixed #112 (unreachable names in the manifest), #113 (modules compared by repr),
+#114 (a killed run's gate containers outliving a restart), #115 (an argument failure counted as a crash
+of the API being called). Open: AD (#117), maturin's default `__init__.py` stops a port from matching
+the package root.
+
+**Decisions:** D1 the domain ruling, D2 accept the domain review, D3 answer tz_core's request, D4 grant
+lib.rs, D5 widen lib.rs to the package surface, D6 decline allowing sys/time imports.
+
+**Sessions and cost:** 37 agent sessions, ~$30.94 API-equivalent (the run's usage record):
+porter 13 / $16.32, debugger 16 / $7.37, test_writer 3 / $6.35, planner 1 / $0.49,
+domain_reviewer 1 / $0.28, arbiter 2 / $0.13. The log shows a few more sessions started that
+died in VM reboots before finishing.
+
+**Wall-clock time:** 07:14:59 on 11-29 to 15:51:17 on 11-30, 32h36m. Of that, 9h08m waited at the
+domain review (07:17–16:25) and 8h19m was the user's overnight pause, so the run took about 15h
+of running time. Five VM reboots (each when the session had no background task) cost about 3h of
+repeated agent work.
