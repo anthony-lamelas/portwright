@@ -52,3 +52,9 @@ Command: `portwright.cli decide --run-dir runs/markdown "Approved Python imports
 - The container rebooted during the checks phase's mutation gate (last heartbeat 23:17 UTC), killing the harness. No gate result was lost: coverage had passed and self_comparison had failed, which was going to send the work back to the test writer anyway.
 - Command: `portwright-start-docker`, then `as-porter /home/user/run-markdown.sh` with no `--redo`, so the run picks up from its saved state. The previous log is kept as /home/user/markdown-run-1.log.
 - Rejected alternative: `--redo checks`. It would throw away the coverage result and the test writer's work for no gain.
+
+### 6. Paused at the user's request (2026-11-30 03:15 UTC)
+- The parent session passed on the user's request to pause all four ports. When the pause came, the harness had already died in another container reboot: the last heartbeat was 02:24 UTC, during the checks phase's canary (mutant) gate. Docker was down and no gate containers were left.
+- All scheduled check-ins are cancelled and no watchers are running.
+- State at the pause: checks phase, session 3 done. self_comparison FAIL (Extension.extendMarkdown, htmlparser.HTMLExtractor.handle_startendtag, util.Registry.get_index_for_name), coverage PASS 96.5%, canary gate not finished. Logs: /home/user/markdown-run-1.log and /home/user/markdown-run-2.log.
+- To resume: `portwright-start-docker`, then `cd /home/user/portwright && nohup setsid bash -c "as-porter /home/user/run-markdown.sh; echo EXIT \$?" > /home/user/markdown-run.log 2>&1 < /dev/null & disown`. Don't pass `--redo`: the run picks up from its saved state.
