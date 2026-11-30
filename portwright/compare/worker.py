@@ -517,8 +517,14 @@ def run_request(request, module, handles):
     occurrence is recorded (filter "always"), so a warning Python would show once per
     place in the code is compared on every call, on both sides alike.
     """
-    args = [decode(item, handles) for item in request.get("args", [])]
-    kwargs = {key: decode(item, handles) for key, item in request.get("kwargs", {}).items()}
+    try:
+        args = [decode(item, handles) for item in request.get("args", [])]
+        kwargs = {key: decode(item, handles) for key, item in request.get("kwargs", {}).items()}
+    except Exception as exc:
+        # An input that can't be built, such as a Python expression using a module
+        # the port hasn't written yet, used to kill the worker, so a difference said
+        # only "crashed". It stays a crash, with the reason kept (#110).
+        return {"kind": "crashed", "input_error": _describe_exception(exc)}
     captured = io.StringIO()
     outcome = {}
     with contextlib.redirect_stdout(captured), warnings.catch_warnings(record=True) as caught:

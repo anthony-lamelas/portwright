@@ -94,10 +94,18 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
         project.checks, project.reference, candidate, seed=seed, max_examples=max_examples, timeout=timeout,
         approved=sorted(approved), python_version=python_version, targets=targets,
     )
-    blocking = {
+    in_scope = {
         signature: entry for signature, entry in run.divergences.items()
         if not is_approved(signature, entry, approved) and (wanted is None or signature_api(signature) in wanted)
     }
+    # While work is partial, a difference that only ever came from a name missing in a
+    # module this task doesn't own waits for the task that does (#110).
+    waiting = {} if wanted is None else {
+        signature: entry for signature, entry in in_scope.items()
+        if entry.get("missing_count", 0) == entry["count"]
+        and not set(entry.get("missing_from", [])) & _own_modules(project.module, wanted)
+    }
+    blocking = {signature: entry for signature, entry in in_scope.items() if signature not in waiting}
     details = {
         "divergences": blocking,
         "samples": run.samples,
@@ -107,6 +115,8 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
         "broad_approvals": sorted({entry["broad"] for signature, entry in run.divergences.items()
                                    if signature not in approved and entry.get("broad") in approved}),
         "calls": sum(counts["calls"] for counts in run.stats.values()),
+        "waiting_on_other_tasks": sorted({module for entry in waiting.values() for module in entry["missing_from"]}),
+        "waiting_differences": len(waiting),
         "stats": run.stats,
         "not_compared": sum(counts.get("not_compared", 0) for counts in run.stats.values()),
     }
@@ -129,7 +139,22 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
     summary = f"no differences for {scope} across {details['calls']} calls"
     if details["not_compared"]:
         summary += f"; {details['not_compared']} not compared because the original timed out or crashed"
+    if waiting:
+        summary += (f"; {len(waiting)} kinds of difference wait on unported modules "
+                    f"({', '.join(details['waiting_on_other_tasks'])})")
     return GateResult("differential", True, summary, details)
+
+
+def _own_modules(package: str, apis) -> set[str]:
+    """Modules a task's APIs live in or under: ``util.Future.get`` gives pygments.util and deeper."""
+    own = set()
+    for api in apis:
+        parts = api.split(".")
+        if len(parts) == 1:
+            own.add(package)  # a name at the package root
+        for end in range(1, len(parts) + 1):
+            own.add(".".join([package, *parts[:end]]))
+    return own
 
 
 def _shared_problems(workspace: Path, shared: dict) -> list[str]:

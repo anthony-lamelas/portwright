@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import select
 import subprocess
 import sys
@@ -345,12 +346,36 @@ class Pair:
         return self._session._call(f"{self._api}.{name}", {"op": "get", "path": name}, (self._reference, self._candidate), (), {})
 
 
+_MISSING_PATTERNS = (
+    re.compile(r"cannot import name '[^']+' from '([\w.]+)'"),
+    re.compile(r"module '([\w.]+)' has no attribute '[^']+'"),
+    re.compile(r"No module named '([\w.]+)'"),
+)
+
+
+def missing_modules(outcome, package: str) -> set[str]:
+    """The library's own modules an outcome reports a missing name in (#110).
+
+    Found in the exception text anywhere in the outcome: the call's own error, an
+    error the checks caught and returned as a value, or an input that couldn't be
+    built.
+    """
+    text = json.dumps(outcome, default=str)
+    found = set()
+    for pattern in _MISSING_PATTERNS:
+        for name in pattern.findall(text):
+            if name == package or name.startswith(package + "."):
+                found.add(name)
+    return found
+
+
 class Session:
     """Compares two versions call by call, and counts what each API really did."""
 
     def __init__(self, reference: Side, candidate: Side, timeout: float = DEFAULT_TIMEOUT, approved=()):
         self.reference = Worker(reference, timeout)
         self.candidate = Worker(candidate, timeout)
+        self.module = candidate.module.split(".")[0]
         self.stats: dict[str, dict] = {}
         self.divergences: dict[str, dict] = {}
         # Differences a person approved are still recorded, but don't stop the check.
@@ -525,6 +550,12 @@ class Session:
         entry = self.divergences.setdefault(signature, {"count": 0})
         entry["broad"] = broad
         entry["count"] += 1
+        missing = missing_modules(right, self.module)
+        if missing:
+            # The port lacked a name in one of its own modules. While work is partial
+            # that is another task's (#110); evaluation.differential_for decides.
+            entry["missing_count"] = entry.get("missing_count", 0) + 1
+            entry["missing_from"] = sorted(set(entry.get("missing_from", [])) | missing)
         message = (
             f"{api}({shown_args}) differs at {where}\n"
             f"  reference: {_short(reference_value)}\n"
