@@ -28,7 +28,7 @@ from portwright.gates.plain_replay import plain_replay_gate
 from portwright.gates.rust_quality import count_rust_lines, count_rust_lines_file
 from portwright.gates.upstream_tests import absolutize_package_imports, strip_holdouts, upstream_gate
 from portwright.intake import write_build_time_files
-from portwright.manifest import extract_api
+from portwright.manifest import extract_api, raise_only_api
 from portwright.report import write_report
 from portwright.scaffold import crate_names, init_repo, write_scaffold
 from portwright.scheduler import (
@@ -228,6 +228,12 @@ class Porter:
     def api(self) -> list[str]:
         return json.loads((self.paths.public / "manifest.json").read_text())["api"]
 
+    @property
+    def raise_only(self) -> list[str]:
+        """APIs whose original body only raises, which checks can't make return (#108)."""
+        package = self.paths.upstream_src / Path(self.config.package_path).name
+        return raise_only_api(package if package.is_dir() else self.paths.upstream_src)
+
     def project(self) -> Project:
         state = self.run_state.read()
         locked = {}
@@ -274,6 +280,7 @@ class Porter:
             "core_crate": self.core_crate, "py_crate": self.py_crate,
             "reference": {"path": "/work/upstream/src", "module": self.config.module},
             "api": self.api if (self.paths.public / "manifest.json").exists() else [],
+            "raise_only": self.raise_only if self.paths.upstream_src.exists() else [],
             "apis": apis, "coverage_minimum": self.config.coverage_minimum,
             "approved_differences": state["approved_differences"],
             "approved_crates": state["approved_crates"], "shared": state["shared"],
@@ -634,7 +641,8 @@ class Porter:
     def _judge_checks(self) -> tuple[bool, str]:
         config = self.config
         self_check = self._record(
-            self_comparison_gate(self.paths.checks, self.reference, api=self.api, seed=config.seed, max_examples=config.examples)
+            self_comparison_gate(self.paths.checks, self.reference, api=self.api, seed=config.seed, max_examples=config.examples,
+                                 raise_only=self.raise_only)
         )
         coverage = self._record(
             coverage_gate(self.paths.checks, self.reference, minimum=config.coverage_minimum, seed=config.seed, max_examples=config.examples)
@@ -1280,6 +1288,7 @@ class Porter:
         lost = self._checks_lost(before)
         self_check = self_comparison_gate(
             self.paths.checks, self.reference, api=self.api, seed=self.config.seed, max_examples=self.config.examples,
+            raise_only=self.raise_only,
         )
         if lost or not self_check.passed:
             reason = f"it removed {', '.join(lost[:10])}" if lost else f"the checks disagree with the original itself: {self_check.summary}"

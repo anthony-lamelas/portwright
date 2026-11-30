@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 
 from portwright.gates.canaries import build_mutant, canary_gate, list_mutants
-from portwright.gates.differential import differential_gate, self_comparison_gate
-from portwright.manifest import extract_api
+from portwright.gates.differential import _reach_problems, differential_gate, self_comparison_gate
+from portwright.manifest import extract_api, raise_only_api
 
 FIXTURES = Path(__file__).parent / "fixtures"
 TEXTKIT = FIXTURES / "textkit"
@@ -35,6 +35,25 @@ def test_manifest_names_submodule_apis_by_where_callers_find_them(tmp_path):
     (tmp_path / "time.py").write_text("def shown(): pass\ndef hidden(): pass\nclass Unit:\n    def name(self): pass\n")
     (tmp_path / "_private.py").write_text("def secret(): pass\n")
     assert extract_api(tmp_path) == ["shown", "time.Unit", "time.Unit.name", "time.hidden"]
+
+
+def test_apis_whose_original_only_raises_need_only_be_called(tmp_path):
+    """Pygments' abstract Filter.filter can't return normally, whatever the checks send (#108)."""
+    (tmp_path / "__init__.py").write_text("")
+    (tmp_path / "filter.py").write_text(
+        "class Filter:\n    def filter(self, lexer, stream):\n        raise NotImplementedError()\n"
+        "    def other(self):\n        \"\"\"Docs.\"\"\"\n        raise ValueError('x')\n"
+        "    def real(self):\n        if self:\n            raise ValueError\n        return 1\n"
+        "def _hidden():\n    raise NotImplementedError\n"
+    )
+    raise_only = raise_only_api(tmp_path)
+    assert raise_only == ["filter.Filter.filter", "filter.Filter.other"]
+    stats = {name: {"calls": 50, "returned": 0, "raised": 50}
+             for name in ["filter.Filter.filter", "filter.Filter.other", "filter.Filter.real"]}
+    reach = _reach_problems(stats, ["filter.Filter", *stats], raise_only)
+    assert list(reach["rarely_returned"]) == ["filter.Filter.real"]
+    assert reach["never_called"] == ["filter.Filter"]
+    assert set(_reach_problems(stats, list(stats))["rarely_returned"]) == set(stats)
 
 
 def test_good_checks_pass_against_the_library_itself():

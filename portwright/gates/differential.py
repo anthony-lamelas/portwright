@@ -121,11 +121,18 @@ def is_built_port(path: str | Path) -> bool:
     return any(Path(path).rglob("*.so")) or any(Path(path).rglob("*.pyd"))
 
 
-def _reach_problems(stats: dict, api: list[str] | None) -> dict:
-    """Find APIs the checks never call, or call only with inputs that fail."""
+def _reach_problems(stats: dict, api: list[str] | None, raise_only=()) -> dict:
+    """Find APIs the checks never call, or call only with inputs that fail.
+
+    APIs whose original body only raises (``raise_only``) can't return normally, so
+    calling them is enough (#108).
+    """
     never_called = sorted(set(api or []) - set(stats))
     never_returned = {}
+    exempt = set(raise_only or ())
     for name, counts in sorted(stats.items()):
+        if name in exempt:
+            continue
         ratio = counts["returned"] / counts["calls"]
         if ratio < MIN_RETURN_RATIO:
             never_returned[name] = {
@@ -145,6 +152,7 @@ def differential_gate(
     seed: int = 0,
     max_examples: int = 200,
     timeout: float = 10.0,
+    raise_only: list[str] | None = None,
 ) -> GateResult:
     """Pass only if the checks really ran, reached the API, and found no differences."""
     run = run_checks(
@@ -156,7 +164,7 @@ def differential_gate(
             f"checks did not run (pytest exit {run.exit_status})",
             {"output": run.output[-4000:]},
         )
-    reach = _reach_problems(run.stats, api)
+    reach = _reach_problems(run.stats, api, raise_only)
     details = {
         "calls": sum(counts["calls"] for counts in run.stats.values()),
         "stats": run.stats,
@@ -194,14 +202,14 @@ def _mostly_uncompared(stats: dict) -> dict[str, str]:
     }
 
 
-def self_comparison_gate(checks_dir, side: dict, *, api=None, seed=0, max_examples=200) -> GateResult:
+def self_comparison_gate(checks_dir, side: dict, *, api=None, seed=0, max_examples=200, raise_only=None) -> GateResult:
     """Compare a library with itself. Any difference means it's nondeterministic or the runner is broken.
 
     Also fails checks that send over a quarter of an API's calls (and at least 20) to
     inputs where the original times out or crashes, since those calls are never compared.
     """
     result = differential_gate(
-        checks_dir, side, side, api=api, seed=seed, max_examples=max_examples
+        checks_dir, side, side, api=api, seed=seed, max_examples=max_examples, raise_only=raise_only
     )
     uncompared = _mostly_uncompared(result.details.get("stats", {}))
     if result.passed and uncompared:
