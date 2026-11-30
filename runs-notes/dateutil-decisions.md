@@ -275,3 +275,8 @@ image was intact. The run resumed from checks at 16:25 UTC.
   that truly can't be matched becomes a proposed difference, judged at the end.
 - Rejected alternative: adding sys/time to the allowed imports. That would weaken a guard for every
   port to pass a few tests here. It's also a harness change, not a port decision.
+- 13:27 UTC: final fix round 5 was rejected on the same upstream tests. The arbiter (session 41) made 3
+  rulings, all "match the original": the easter check order and TypeError, pickling through the
+  original's module paths, and TZFILES/__radd__/rrule errors. It approved no differences and held
+  nothing; `approved_differences` is still empty. That fits the policy. The extended rounds started at
+  13:35 (session 42).
