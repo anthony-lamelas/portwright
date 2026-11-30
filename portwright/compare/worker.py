@@ -517,8 +517,15 @@ def run_request(request, module, handles):
     occurrence is recorded (filter "always"), so a warning Python would show once per
     place in the code is compared on every call, on both sides alike.
     """
-    args = [decode(item, handles) for item in request.get("args", [])]
-    kwargs = {key: decode(item, handles) for key, item in request.get("kwargs", {}).items()}
+    try:
+        args = [decode(item, handles) for item in request.get("args", [])]
+        kwargs = {key: decode(item, handles) for key, item in request.get("kwargs", {}).items()}
+    except Exception as exc:
+        # A check's argument expression failed before the call, say because it builds
+        # its argument with an API a later task ports (#111). The call never reached
+        # its API; the gate decides what that means while porting is partial.
+        return {**_describe_exception(exc), "kind": "argument_failed", "args_after": [], "kwargs_after": {},
+                "stdout": "", "warnings": []}
     captured = io.StringIO()
     outcome = {}
     with contextlib.redirect_stdout(captured), warnings.catch_warnings(record=True) as caught:

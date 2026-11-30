@@ -92,9 +92,18 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
         approved=sorted(approved), python_version=python_version,
     )
     wanted = None if apis is None else set(apis)
+    # While porting is partial, a call whose argument expression fails only on the
+    # port never reached its API: the expression needs an API a later task ports, as
+    # sqlparse's checks build arguments with ``sqlparse.parse`` (#111). The full gate
+    # still counts them, and so does every task gate once the expression evaluates.
+    deferred = {
+        signature for signature, entry in run.divergences.items()
+        if wanted is not None and entry.get("argument_failed") == entry.get("count")
+    }
     blocking = {
         signature: entry for signature, entry in run.divergences.items()
-        if not is_approved(signature, entry, approved) and (wanted is None or signature_api(signature) in wanted)
+        if not is_approved(signature, entry, approved) and signature not in deferred
+        and (wanted is None or signature_api(signature) in wanted)
     }
     details = {
         "divergences": blocking,
@@ -107,6 +116,7 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
         "calls": sum(counts["calls"] for counts in run.stats.values()),
         "stats": run.stats,
         "not_compared": sum(counts.get("not_compared", 0) for counts in run.stats.values()),
+        "deferred": sorted(deferred),
     }
     if run.exit_status not in (PYTEST_EXIT_OK, PYTEST_EXIT_TESTS_FAILED) or not run.stats:
         details["output"] = run.output[-3000:]
@@ -114,7 +124,8 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
     unexplained = []
     # Approved differences don't fail a check, so they can't explain a failure.
     unapproved = {signature for signature, entry in run.divergences.items() if not is_approved(signature, entry, approved)}
-    if run.exit_status == PYTEST_EXIT_TESTS_FAILED and not unapproved:
+    unapproved -= deferred
+    if run.exit_status == PYTEST_EXIT_TESTS_FAILED and not unapproved and not deferred:
         unexplained = run.failures
     elif wanted is None and run.failures and not blocking:
         unexplained = run.failures
@@ -127,6 +138,8 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
     summary = f"no differences for {scope} across {details['calls']} calls"
     if details["not_compared"]:
         summary += f"; {details['not_compared']} not compared because the original timed out or crashed"
+    if deferred:
+        summary += f"; {len(deferred)} kinds left for later tasks, whose APIs their arguments need"
     return GateResult("differential", True, summary, details)
 
 

@@ -525,6 +525,8 @@ class Session:
         entry = self.divergences.setdefault(signature, {"count": 0})
         entry["broad"] = broad
         entry["count"] += 1
+        if right.get("kind") == "argument_failed" and left.get("kind") != "argument_failed":
+            entry["argument_failed"] = entry.get("argument_failed", 0) + 1
         message = (
             f"{api}({shown_args}) differs at {where}\n"
             f"  reference: {_short(reference_value)}\n"
