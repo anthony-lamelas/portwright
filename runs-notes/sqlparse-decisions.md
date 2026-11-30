@@ -57,6 +57,12 @@ under "Held for a person".
 - **Why:** the token_next fix worked. Attempt 17's gate left only a few kinds, all in `TokenList.token_next_by`, with the same cause: the original's first line is `idx += 1`, so a string idx raises TypeError before `self` is touched, and the port raises AttributeError. The reason now states the rule for every sql method that takes an index, not one method at a time.
 - **Alternative rejected:** approving them as misuse. The default rulings require the same exception type for wrong-type input, and the fix is mechanical.
 
+### 7. Reopened engine with 3 more attempts, correcting my own hint (2026-11-30 18:27 UTC)
+
+- **Command:** `as-porter .venv/bin/python -m portwright.cli retry --run-dir runs/sqlparse --task engine --attempts 3 --reason "Correction to my earlier hint ... follow Python's evaluation order exactly ..."`
+- **Why:** attempt 20 fixed the string-idx cases but reversed another: with `end='x'` on a leaf Token, the original raises AttributeError and the port now raises TypeError. My hint in decision 6 caused that. It put `range(start, end)` before touching `self`, but the original looks up `self._token_matching` (AttributeError on a leaf) right after `idx += 1`, before `end` is used. The new reason gives the exact order.
+- **Alternative rejected:** approving them. The default rulings require the same exception type, and the order is now spelled out.
+
 ## Held for a person
 
 (none yet)
