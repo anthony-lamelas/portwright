@@ -35,7 +35,7 @@ class Project:
     shared: dict = field(default_factory=dict)  # relative path to hash; porters can't change these
     approved_differences: list = field(default_factory=list)
     approved_crates: list = field(default_factory=list)
-    approved_imports: list = field(default_factory=list)  # Python modules approved for the bindings (#104)
+    approved_imports: list = field(default_factory=list)  # Python modules approved for the bindings (#107)
     strict_bindings: bool = False
     strict_pyo3: bool = False
 

@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from portwright import resources
+from portwright import arbiter, resources
 from portwright.agents import AgentResult, AgentSession, Backend, LimitReached
 from portwright.evaluation import Project, Verification, add_regressions, differential_for, verify
 from portwright.gates import GateResult
@@ -128,6 +128,9 @@ class Config:
     # Strict bindings build against the image's patched PyO3 (open item AB). New strict
     # runs turn it on; runs and ports from before keep the stock PyO3.
     strict_pyo3: bool = False
+    # How many times a run may have the arbiter decide what it used to stop for: the
+    # domain review, frozen files, crates, differences (#102). 0 stops for a person instead.
+    arbitrations: int = 12
 
 
 DEFAULT_RULINGS = Path(__file__).with_name("default_rulings.md")
@@ -308,6 +311,13 @@ class Porter:
                 "\n\nDefault rulings, which apply unless a person's decision below says otherwise:\n"
                 + DEFAULT_RULINGS.read_text(encoding="utf-8").strip()
             )
+        decided = self.paths.control / arbiter.LOG
+        if decided.exists() and decided.read_text(encoding="utf-8").strip():
+            # The arbiter's and the harness's decisions, which a person's below override.
+            prompt += (
+                "\n\nDecisions made during this run (rulings, approvals, unfrozen files). Follow them "
+                "unless a person's decision below says otherwise:\n" + decided.read_text(encoding="utf-8").strip()
+            )
         human = self.paths.control / "human_decisions.md"
         if human.exists() and human.read_text(encoding="utf-8").strip():
             # A person's rulings go into every prompt. Agents treated a note in
@@ -464,35 +474,90 @@ class Porter:
         return reply.get("names", {}) if reply.get("kind") == "surface" else {}
 
     def _grant_routine(self, requests: list[str], failure: str) -> list[str]:
-        """Grant a request to unfreeze bindings when it only adds missing public names.
+        """Grant requests to unfreeze files the plan froze, without asking anyone.
 
-        Agents freeze the bindings early; when the surface comparison then finds public
-        names missing, adding them is routine, and stopping the run for a person, as
-        pytimeparse's did, only costs time. Anything else still goes to a person.
-        Returns the files unfrozen, or none.
+        The plan freezes shared files so parallel tasks don't trample each other, not to
+        protect anything: every change to them still has to pass every gate. pytimeparse's
+        run stopped for a person to unfreeze its bindings so it could add constants, and
+        that grant only ever cost time. Vendored crates and fuzz targets are frozen for
+        integrity, so they stay frozen. Returns the files unfrozen, or none.
         """
-        if not re.search(r"surface \S+ missing", failure):
-            return []
-        shared = self.run_state.read().get("shared", {})
-        bindings = f"crates/{self.py_crate}/"
         names = set()
         for text in requests:
             try:
                 request = json.loads(text)
             except ValueError:
                 return []
+            if not isinstance(request, dict) or request.get("type") != "shared_change":
+                return []
             name = str(request.get("name", ""))
-            if request.get("type") != "shared_change" or not name.startswith(bindings) or name not in shared:
+            if not name or name.startswith(arbiter.NEVER_GRANTED):
                 return []
             names.add(name)
-        if not names:
+        if not names or not names <= set(self.run_state.read().get("shared", {})):
             return []
         self.run_state.update(lambda data: [data["shared"].pop(name, None) for name in names])
-        with (self.paths.control / "human_decisions.md").open("a", encoding="utf-8") as handle:
-            handle.write(f"- Granted by the harness (routine, for a person to review): you may now change {', '.join(sorted(names))}, "
-                         "to add the public names the surface comparison reports missing.\n")
-        self._log(f"  granted {', '.join(sorted(names))}: the request only adds missing public names")
+        reason = ("to add the public names the surface comparison reports missing"
+                  if re.search(r"surface \S+ missing", failure) else "as two attempts asked; every change still passes every gate")
+        with (self.paths.control / arbiter.LOG).open("a", encoding="utf-8") as handle:
+            handle.write(f"- [harness] grant `{', '.join(sorted(names))}`. Why: routine, {reason}.\n")
+        self._log(f"  granted {', '.join(sorted(names))}: routine")
         return sorted(names)
+
+    def _arbitrate(self, situation: str, question: str, options: arbiter.Options) -> list[dict]:
+        """Have the arbiter decide what the run used to stop for (#102). Returns the
+        decisions applied, which is none when arbitration is off, used up, or held."""
+        state = self.run_state.read()
+        used = state.get("arbitrations", 0)
+        if used >= self.config.arbitrations:
+            return []
+        self.run_state.update(lambda d: d.update(arbitrations=d.get("arbitrations", 0) + 1))
+        options.frozen = options.frozen or set(state.get("shared", {}))
+        options.library = options.library or self.config.lib
+        frozen = sorted(path for path in options.frozen if not path.startswith(arbiter.NEVER_GRANTED))
+        prompt = (
+            f"Situation: {situation}.\n\n{question}\n\n"
+            f"Allowed actions here: {', '.join(action for action in arbiter.ACTIONS if action in options.allowed)}.\n"
+        )
+        if "approve_difference" in options.allowed:
+            prompt += "Differences the comparison reported, by signature:\n" + (
+                "\n".join(f"- {sig}" for sig in sorted(options.signatures)[:60]) or "- none") + "\n"
+        if "approve_crate" in options.allowed:
+            prompt += f"Crates requested: {', '.join(sorted(options.crates)) or 'none'}\n"
+        if "grant" in options.allowed:
+            prompt += "Frozen files you may grant:\n" + ("\n".join(f"- {path}" for path in frozen[:80]) or "- none") + "\n"
+        label = f"arbitrate-{used + 1}"
+        self._agent("arbiter", label, prompt, {})
+        produced = sorted(self.paths.sessions.glob(f"*-arbiter-{label}/out/arbitration.json"))
+        applied = []
+        with (self.paths.control / arbiter.LOG).open("a", encoding="utf-8") as log:
+            for decision in arbiter.read(produced[-1]) if produced else []:
+                refused = arbiter.check(decision, options)
+                if refused:
+                    self._log(f"  arbiter decision refused ({refused}): {str(decision)[:300]}")
+                    continue
+                self._apply(decision)
+                log.write(arbiter.log_line(decision, situation))
+                if decision["action"] == "hold":
+                    with (self.paths.control / arbiter.HELD).open("a", encoding="utf-8") as held:
+                        held.write(f"- [{situation}] {str(decision.get('value', '')).strip()}: {str(decision['reason']).strip()}\n")
+                else:
+                    applied.append(decision)
+        self._log(f"  arbiter applied {len(applied)} decisions for {situation}")
+        return applied
+
+    def _apply(self, decision: dict) -> None:
+        action, value = decision["action"], str(decision.get("value", "")).strip()
+        if action == "accept_domain":
+            self.run_state.update(lambda d: d.update(domain_review_accepted=True))
+        elif action == "approve_difference":
+            self.run_state.update(lambda d: (d["approved_differences"].append(value),
+                                             d.setdefault("arbiter_approved", []).append(value)))
+        elif action == "approve_crate":
+            self.run_state.update(lambda d: (d["approved_crates"].append(value),
+                                             d.setdefault("arbiter_approved", []).append(f"crate {value}")))
+        elif action == "grant":
+            self.run_state.update(lambda d: d["shared"].pop(value, None))
 
     def _other_python_gate(self, version: str) -> GateResult:
         """The finished port against the original, both on another Python version."""
@@ -762,6 +827,21 @@ class Porter:
             return
         names = sorted({str(leak.get("api", "?")) for leak in leaks if isinstance(leak, dict)})
         self._record(GateResult("domain_review", False, f"{len(leaks)} inputs reach behavior outside {outside}, in {', '.join(names[:12])}", {"leaks": leaks}))
+        review = (self.paths.control / "domain_review.md").read_text(encoding="utf-8") if notes else json.dumps(leaks, indent=1)
+        question = (
+            f"Before any checks are written, a domain reviewer found {len(leaks)} inputs that reach behavior outside "
+            f"{outside}. " + ("The shim could be changed to refuse them, but not by you: accept them only if a port can "
+                              "match the original on them, or rule how it should. " if shim else
+                              "The library can't be changed, so the gaps can only be accepted, with rulings that tell "
+                              "agents how to treat them. ")
+            + "Rule on each group of gaps that needs one, then accept the review, unless a gap is crucial enough "
+            "that a person must see it before any porting (then hold it, and don't accept).\n\nThe review:\n" + review[:20000]
+        )
+        decided = self._arbitrate("domain review", question, arbiter.Options(allowed={"rule", "accept_domain", "hold"}))
+        if any(decision["action"] == "accept_domain" for decision in decided):
+            self._record(GateResult("domain_review", True, f"{len(leaks)} gaps accepted by the arbiter, with "
+                                    f"{sum(d['action'] == 'rule' for d in decided)} rulings; see the report", {"leaks": leaks}))
+            return
         accept = (
             f"accept them with `python -m portwright.cli approve --run-dir {self.config.run_dir} --domain` "
             "and run again with --redo checks"
@@ -917,7 +997,8 @@ class Porter:
             except ValueError:
                 path.unlink()
                 continue
-            lines.append(f"Request {request}: recorded for human review; not granted during this run.")
+            lines.append(f"Request {request}: recorded. Crate requests, and changes to frozen files that two attempts "
+                         "ask for, are decided after a rejection; find another way if you can.")
             path.rename(folder / f"done-{path.name}")
         return "\n".join(lines)
 
@@ -1034,13 +1115,23 @@ class Porter:
             return MERGED
         self._log(f"  rejected {task_id}: {merged.reason}")
         text = merged.detail if merged.reason == "gate" else f"Your work conflicts with work merged since you started:\n{merged.detail}"
+        folder = self.paths.control / "requests"
+        crates = [path for path in sorted(folder.glob(f"done-{task_id}-a*.json")) if folder.is_dir()
+                  and arbiter.requested_crates([path.read_text(encoding="utf-8", errors="replace")])]
+        if merged.reason == "gate" and crates:
+            answered = self._arbitrate_requests(f"task {task_id}", [path.read_text(encoding="utf-8", errors="replace") for path in crates], text)
+            for path in crates:  # asked once, so the same request isn't arbitrated every attempt
+                path.rename(folder / ("answered-" + path.name[len("done-"):]))
+            if answered:
+                return RETRY, f"{text}\nYour crate requests were answered: see the decisions made during this run.\n{notes}"
         if merged.reason == "gate" and self._shared_change_attempts(task_id) >= 2:
             folder = self.paths.control / "requests"
             filed = sorted(folder.glob(f"done-{task_id}-a*.json"))
-            if self._grant_routine([path.read_text(encoding="utf-8", errors="replace") for path in filed], text):
+            texts = [path.read_text(encoding="utf-8", errors="replace") for path in filed]
+            if self._grant_routine(texts, text) or self._arbitrate_requests(f"task {task_id}", texts, text):
                 for path in filed:  # answered, so they no longer count toward blocking
                     path.rename(folder / ("granted-" + path.name[len("done-"):]))
-                return RETRY, f"{text}\nThe frozen bindings are unfrozen for this: add the missing public names.\n{notes}"
+                return RETRY, f"{text}\nYour requests were answered: see the decisions made during this run.\n{notes}"
             # Two attempts agree the fix needs a frozen file changed. More porting
             # can't get past that, and only a person can grant it.
             self._drop_target(task_id)
@@ -1118,7 +1209,7 @@ class Porter:
                 self._pending_regressions(gate.details.get("divergences", {}))
         return verdict
 
-    def _fix_until(self, name: str, check, intro: str) -> Verification:
+    def _fix_until(self, name: str, check, intro: str, *, extended: bool = False) -> Verification:
         """Send failures to a debugger until the check passes or the rounds run out."""
         verdict = check()
         carried: str | None = None  # the last rejected attempt, so its work isn't redone
@@ -1146,10 +1237,11 @@ class Porter:
                 rejection = merged.detail[-4000:]
                 self._log(f"  rejected {task}: {merged.reason}\n{rejection[-1500:]}")
                 asked = self._rounds_asking_a_person(name, ignore=earlier_requests)
-                if len(asked) >= 2 and self._grant_routine(asked, rejection):
+                if len(asked) >= 2 and (self._grant_routine(asked, rejection)
+                                        or self._arbitrate_requests(name, asked, rejection, self._signatures(verdict))):
                     # Answered, so these rounds' requests no longer count toward stopping.
                     earlier_requests |= {path.name for path in (self.paths.control / "requests").glob("*.json")}
-                    rejection += "\nThe frozen bindings are unfrozen for this: add the missing public names."
+                    rejection += "\nYour requests were answered: see the decisions made during this run."
                 elif len(asked) >= 2:
                     # Two debuggers agree only a person can unblock this. isodate's run spent
                     # five rounds filing the same sys.modules request (#65).
@@ -1165,9 +1257,36 @@ class Porter:
             self.workspaces.discard(task)
             resources.remove_tree(self._target(task))
             verdict = check()
+        if not verdict.passed and not extended:
+            # Before stopping, let the arbiter approve harmless differences or rule on the
+            # rest, and give the debuggers one more set of rounds if it changed anything.
+            question = (f"`{name}` still fails after {self.config.fix_rounds} debugger rounds. Approve the differences "
+                        "that are harmless, hold the crucial ones, and rule on anything the debuggers keep getting wrong.\n\n"
+                        f"The failure:\n{verdict.for_agent()[:12000]}")
+            decided = self._arbitrate(name, question, arbiter.Options(
+                allowed={"rule", "approve_difference", "grant", "hold"}, signatures=self._signatures(verdict)))
+            if decided:
+                verdict = check()
+                if verdict.passed:
+                    return verdict
+                return self._fix_until(name, check, intro, extended=True)
         if not verdict.passed:
             raise RunStopped(f"{name} still failing after {self.config.fix_rounds} rounds: {verdict.for_agent()[:1500]}")
         return verdict
+
+    @staticmethod
+    def _signatures(verdict) -> set[str]:
+        return {sig for gate in getattr(verdict, "gates", []) if not gate.passed for sig in arbiter.signatures_in(gate.details)}
+
+    def _arbitrate_requests(self, situation: str, requests: list[str], failure: str, signatures: set[str] = frozenset()) -> bool:
+        """Two attempts or rounds asked for something only a person could give: let the
+        arbiter answer instead of stopping the run. Differences are approved only where the
+        whole port is compared (``signatures``), not for a single task."""
+        allowed = {"rule", "grant", "approve_crate", "hold"} | ({"approve_difference"} if signatures else set())
+        question = ("Agents asked for something only a person could give, in two attempts or rounds. Their requests:\n"
+                    + "\n".join(requests[-6:])[:8000] + f"\n\nThe last failure:\n{failure[-6000:]}")
+        options = arbiter.Options(allowed=allowed, signatures=set(signatures), crates=arbiter.requested_crates(requests))
+        return bool(self._arbitrate(situation, question, options))
 
     def _gate_full(self, path: Path, name: str) -> tuple[bool, str]:
         verdict = verify(

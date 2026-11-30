@@ -119,9 +119,21 @@ def build_markdown(paths, config, state: dict, tasks: dict, speed: dict, native:
     )
 
     approved = state.get("approved_differences", [])
-    parts.append("## Approved differences\n" + _list_or_none(approved))
+    by_arbiter = set(state.get("arbiter_approved", []))
+    parts.append("## Approved differences\n" + _list_or_none(
+        [f"{sig} (approved by the arbiter)" if sig in by_arbiter else sig for sig in approved]))
+    held = paths.control / "held.md"
+    if held.exists() and held.read_text(encoding="utf-8").strip():
+        parts.append("## Held for a person\nThe arbiter judged these too important to decide itself. Nothing was "
+                     "approved for them; the run went on with everything else.\n\n" + held.read_text(encoding="utf-8").strip())
+    decided = paths.control / "agent_decisions.md"
+    if decided.exists() and decided.read_text(encoding="utf-8").strip():
+        parts.append("## Decisions made during the run\nThe arbiter (an agent) or the harness made these where runs "
+                     "used to stop for a person (#102), each with its reason. Agents followed them; a person can "
+                     "reverse any with `portwright.cli approve --remove`, `decide`, and `--redo`.\n\n"
+                     + decided.read_text(encoding="utf-8").strip())
     if state.get("approved_imports"):
-        # The integrity gate proves less with these: the bindings may call into them (#104).
+        # The integrity gate proves less with these: the bindings may call into them (#107).
         parts.append("## Python modules approved for the bindings\n"
                      "The integrity gate lets the PyO3 layer import these, because the original's public API is built on them. "
                      "Work done inside them is Python, not Rust.\n"
@@ -143,8 +155,8 @@ def build_markdown(paths, config, state: dict, tasks: dict, speed: dict, native:
             leaks = []
         if leaks:
             outside = "the built-ins" if getattr(config, "strict_bindings", False) else "the library's own code"
-            parts.append("## Domain gaps a person accepted\nA reviewer found these inputs reach behavior outside "
-                         f"{outside} before the checks were written, and a person let the run go on with them:\n\n"
+            parts.append("## Domain gaps accepted\nA reviewer found these inputs reach behavior outside "
+                         f"{outside} before the checks were written, and a person or the arbiter let the run go on with them:\n\n"
                          + _list_or_none([f"`{leak.get('api')}` with `{leak.get('input')}`: {leak.get('reaches')}"
                                           for leak in leaks if isinstance(leak, dict)]))
     proposals = sorted((paths.control / "differences").glob("*.json")) if (paths.control / "differences").is_dir() else []

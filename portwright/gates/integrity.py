@@ -14,13 +14,19 @@ from portwright.gates.rust_source import RustFile, call_args, literal, read_rust
 from portwright.gates.strict_bindings import bindings_problems, feature_problems, macro_problems
 from portwright.scaffold import SUBMODULES_FILE, SUBMODULES_RS
 
-# Common building blocks. Anything else needs an approved request, which also blocks
-# pulling in an existing Rust port of the library being ported.
+# Common building blocks: maintained, widely used, permissively licensed, and none of
+# them a Rust version of a library we port. Anything else needs an approved request,
+# which the arbiter may give (#102) but never for a crate named after the library being
+# ported. prompts/_shared.md lists the same set; a test keeps them in step.
 APPROVED_CRATES = {
     "indexmap", "num-bigint", "num-integer", "num-traits", "num-rational", "regex", "fancy-regex",
     "chrono", "rust_decimal", "bigdecimal", "thiserror", "once_cell", "smallvec", "memchr", "itertools",
     "unicode-segmentation", "unicode-normalization", "criterion", "proptest", "pyo3", "libfuzzer-sys",
     "arbitrary",
+    # Added 2026-11-29 for the text-heavy ports (sqlparse, Markdown, Pygments) and dateutil.
+    "aho-corasick", "regex-syntax", "regex-automata", "bstr", "bitflags", "hashbrown", "phf", "ryu",
+    "unicode-width", "unicode-xid", "unicode-ident", "unicase", "serde", "serde_json", "base64",
+    "percent-encoding", "encoding_rs",
 }
 # Python modules the PyO3 layer may import, to build return types Python users expect.
 ALLOWED_PYTHON_IMPORTS = {"datetime", "decimal", "builtins", "fractions"}
@@ -385,7 +391,7 @@ def integrity_gate(
     ``approved_imports`` are Python modules a person approved for this run's bindings
     (``approve --python-import``), for a library whose public API is built on them, as
     Python-Markdown's is on ``xml.etree.ElementTree`` and on importing extensions by name
-    (#104). Approving ``importlib`` also stops the name counting as dynamic Python.
+    (#107). Approving ``importlib`` also stops the name counting as dynamic Python.
     With ``strict_pyo3`` (strict runs started since open item AB), the workspace must
     build against the harness's patched PyO3, and that patch is the one override allowed.
     """

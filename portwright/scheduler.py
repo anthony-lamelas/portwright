@@ -209,7 +209,7 @@ class Workspaces:
         else:
             # Name the main repository's own .git, so git never goes looking upward: before
             # the port is scaffolded there is no .git here, and a discovered parent
-            # repository (the checkout the run lives in) would get the commit (#102).
+            # repository (the checkout the run lives in) would get the commit (#105).
             location = [f"--git-dir={self.repo / '.git'}", f"--work-tree={self.repo}"]
         return subprocess.run(
             ["git", *location, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",

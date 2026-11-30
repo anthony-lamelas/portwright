@@ -159,7 +159,7 @@ def test_integrity_rejects_unapproved_crates_unless_approved(tmp_path):
 
 def test_a_python_import_approved_for_the_run_is_allowed_and_nothing_wider(tmp_path):
     """Python-Markdown's API is built on xml.etree.ElementTree and on importing extensions
-    by name, so a person can approve those imports for a run (#104)."""
+    by name, so a person can approve those imports for a run (#107)."""
     port = make_port(tmp_path)
     source = port / "crates/textkit-py/src/lib.rs"
     source.write_text(source.read_text() + "\n" + "\n".join([

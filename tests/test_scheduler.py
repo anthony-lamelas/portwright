@@ -237,6 +237,9 @@ def fix_loop_stub(workspaces, tmp_path, agent, rounds=5):
     )
     stub._rounds_asking_a_person = lambda name, ignore=frozenset(): Porter._rounds_asking_a_person(stub, name, ignore)
     stub._grant_routine = lambda requests, failure: Porter._grant_routine(stub, requests, failure)
+    stub._signatures = Porter._signatures
+    stub._arbitrate_requests = lambda *args: False  # the arbiter holds everything
+    stub._arbitrate = lambda *args: []
     return stub
 
 
@@ -257,6 +260,26 @@ def test_a_fix_loop_stops_once_two_rounds_ask_a_person(workspaces, tmp_path):
     with pytest.raises(RunStopped, match="needs a person's decision, requested in 2 rounds"):
         Porter._fix_until(stub, "final_parity", lambda: SimpleNamespace(passed=False, for_agent=lambda: "fails"), "Fix it.")
     assert sessions == ["fix-final_parity-1", "fix-final_parity-2"]
+
+
+def test_the_arbiter_answers_requests_so_the_fix_loop_goes_on(workspaces, tmp_path):
+    """#102: what two debuggers asked a person for goes to the arbiter instead."""
+    sessions, answered = [], []
+
+    def agent(_role, task, _prompt, _mounts):
+        sessions.append(task)
+        (workspaces.worktrees / task / "a.txt").write_text(f"try {len(sessions)}\n")
+        requests = tmp_path / "control" / "requests"
+        requests.mkdir(parents=True, exist_ok=True)
+        (requests / f"{task}-crate.json").write_text('{"type": "crate", "name": "aho-corasick", "reason": "fast"}')
+
+    stub = fix_loop_stub(workspaces, tmp_path, agent, rounds=3)
+    stub._arbitrate_requests = lambda situation, requests, failure, signatures=(): answered.append(requests) or True
+    stub._fix_until = lambda *args, **kwargs: Porter._fix_until(stub, *args, **kwargs)
+    with pytest.raises(Exception, match="still failing after 3 rounds"):
+        Porter._fix_until(stub, "final_parity", lambda: SimpleNamespace(passed=False, for_agent=lambda: "fails"), "Fix it.")
+    assert len(sessions) == 3, "answered requests don't stop the loop"
+    assert len(answered) == 1 and "aho-corasick" in answered[0][0]
 
 
 def test_requests_from_before_a_resume_dont_stop_the_loop_again(workspaces, tmp_path):
@@ -357,7 +380,7 @@ def test_a_merge_conflict_doesnt_use_up_an_attempt(tmp_path):
 
 def test_commit_before_scaffold_never_reaches_an_enclosing_repository(tmp_path):
     """A run that stops at intake has no port repository yet. Its report commit must not
-    land in a repository above it, such as the checkout the run directory lives in (#102)."""
+    land in a repository above it, such as the checkout the run directory lives in (#105)."""
     outer = tmp_path / "outer"
     port = outer / "runs" / "lib" / "port"
     port.mkdir(parents=True)

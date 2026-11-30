@@ -51,26 +51,28 @@ def _request(name):
     return json.dumps({"type": "shared_change", "name": name, "reason": "add the constants"})
 
 
-def test_unfreezing_bindings_to_add_missing_names_is_granted_without_a_person(tmp_path):
+def test_unfreezing_frozen_files_is_granted_without_a_person(tmp_path):
     porter = _porter(tmp_path)
     bindings, core = f"crates/{porter.py_crate}/src/lib.rs", f"crates/{porter.core_crate}/src/lib.rs"
-    porter.run_state.update(lambda d: d.update(shared={bindings: "h1", core: "h2"}))
+    porter.run_state.update(lambda d: d.update(shared={bindings: "h1", core: "h2", "vendor/pc/src/lib.rs": "h3"}))
     failure = "surface timeparse.HOURS missing\n  reference: {'kind': 'data'}"
     assert porter._grant_routine([_request(bindings)], failure) == [bindings]
-    assert porter.run_state.read()["shared"] == {core: "h2"}
-    assert "Granted by the harness" in (porter.paths.control / "human_decisions.md").read_text()
+    # Widened (#102): any file the plan froze, for any failure, since every change is gated.
+    assert porter._grant_routine([_request(core)], "parse outcome.kind differs") == [core]
+    assert porter.run_state.read()["shared"] == {"vendor/pc/src/lib.rs": "h3"}
+    assert "[harness] grant" in (porter.paths.control / "agent_decisions.md").read_text()
 
 
-def test_other_frozen_changes_still_need_a_person(tmp_path):
+def test_vendored_crates_fuzz_targets_and_odd_requests_stay_frozen(tmp_path):
     porter = _porter(tmp_path)
-    bindings, core = f"crates/{porter.py_crate}/src/lib.rs", f"crates/{porter.core_crate}/src/lib.rs"
-    porter.run_state.update(lambda d: d.update(shared={bindings: "h1", core: "h2"}))
-    missing = "surface timeparse.HOURS missing"
-    assert porter._grant_routine([_request(bindings)], "parse outcome.kind differs") == [], "no missing names"
-    assert porter._grant_routine([_request(core)], missing) == [], "the core isn't the bindings"
-    assert porter._grant_routine([json.dumps({"type": "crate", "name": "regex"})], missing) == []
-    assert porter._grant_routine(["not json"], missing) == []
-    assert porter.run_state.read()["shared"] == {bindings: "h1", core: "h2"}
+    vendored, fuzz = "vendor/pc/src/lib.rs", "fuzz/fuzz_targets/parse.rs"
+    porter.run_state.update(lambda d: d.update(shared={vendored: "h1", fuzz: "h2"}))
+    assert porter._grant_routine([_request(vendored)], "x") == []
+    assert porter._grant_routine([_request(fuzz)], "x") == []
+    assert porter._grant_routine([_request("crates/not/frozen.rs")], "x") == []
+    assert porter._grant_routine([json.dumps({"type": "crate", "name": "regex"})], "x") == []
+    assert porter._grant_routine(["not json"], "x") == []
+    assert porter.run_state.read()["shared"] == {vendored: "h1", fuzz: "h2"}
 
 
 def test_intake_records_the_names_a_port_must_provide(tmp_path):
