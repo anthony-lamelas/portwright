@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from portwright.gates import GateResult
-from portwright.gates.differential import PYTEST_EXIT_OK, PYTEST_EXIT_TESTS_FAILED, run_checks
+from portwright.gates.differential import PYTEST_EXIT_OK, PYTEST_EXIT_TESTS_FAILED, run_checks, select_checks
 from portwright.gates.integrity import hash_tree, integrity_gate, site_problems
 from portwright.gates.license import license_gate
 from portwright.gates.rust_quality import rust_quality_gate
@@ -87,11 +87,13 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
     """Compare with the original, counting only differences in ``apis`` while work is partial."""
     candidate = {**project.reference, "path": site}
     approved = set(project.approved_differences)
+    wanted = None if apis is None else set(apis)
+    # While work is partial, only the checks that name the task's APIs run (#109).
+    targets = None if wanted is None else select_checks(project.checks, wanted)
     run = run_checks(
         project.checks, project.reference, candidate, seed=seed, max_examples=max_examples, timeout=timeout,
-        approved=sorted(approved), python_version=python_version,
+        approved=sorted(approved), python_version=python_version, targets=targets,
     )
-    wanted = None if apis is None else set(apis)
     blocking = {
         signature: entry for signature, entry in run.divergences.items()
         if not is_approved(signature, entry, approved) and (wanted is None or signature_api(signature) in wanted)

@@ -32,6 +32,62 @@ class CheckRun:
     samples: list = field(default_factory=list)  # matched calls, for plain_replay
 
 
+def _mentions(text: str, apis: set[str]) -> bool:
+    """Whether source text names one of ``apis`` in a string, the way checks call APIs.
+
+    Checks name an API as a string (``same("util.get_int_opt", ...)``), sometimes
+    built from a prefix (``"lexers.data.YamlLexer." + name``), so the owner's
+    prefix counts too.
+    """
+    for api in apis:
+        names = [api]
+        if "." in api:
+            names.append(api.rsplit(".", 1)[0] + ".")
+        for name in names:
+            if f'"{name}' in text or f"'{name}" in text:
+                return True
+    return False
+
+
+def select_checks(checks_dir: str | Path, apis) -> list[str] | None:
+    """The check tests that name one of ``apis``, as pytest node ids (#109).
+
+    While other tasks' modules are still stubs, running every check makes the
+    calls that import them fail slowly, and the whole run can time out, failing a
+    task whose own APIs are fine. A file whose module-level code names an API (a
+    table of names its tests sample from) is selected whole. None means no test
+    names any of them, so the caller runs everything.
+    """
+    import ast
+
+    checks_dir = Path(checks_dir).resolve()
+    apis = set(apis)
+    selected = []
+    for path in sorted(checks_dir.glob("test_*.py")):
+        text = path.read_text(encoding="utf-8")
+        if not _mentions(text, apis):
+            continue
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            selected.append(str(path))
+            continue
+        tests, whole = [], False
+        for node in tree.body:
+            segment = ast.get_source_segment(text, node) or ""
+            if not _mentions(segment, apis):
+                continue
+            is_test = (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test")) or (
+                isinstance(node, ast.ClassDef) and node.name.startswith("Test"))
+            if is_test:
+                tests.append(f"{path}::{node.name}")
+            else:
+                whole = True
+                break
+        selected.extend([str(path)] if whole else tests)
+    return selected or None
+
+
 def run_checks(
     checks_dir: str | Path,
     reference: dict,
@@ -45,8 +101,11 @@ def run_checks(
     approved: list[str] | tuple = (),
     writable=(),
     python_version: str | None = None,
+    targets: list[str] | None = None,
 ) -> CheckRun:
     """Run the check files in a separate process and collect their results.
+
+    ``targets`` limits the run to these pytest node ids inside ``checks_dir``.
 
     The checks, and both versions they compare, run inside the toolchain image
     (see ``portwright.isolation``). ``writable`` lists folders they may write to,
@@ -84,7 +143,7 @@ def run_checks(
             )
         )
         command = [
-            isolation.python(sys.executable, python_version), "-m", "pytest", str(checks_dir),
+            isolation.python(sys.executable, python_version), "-m", "pytest", *(targets or [str(checks_dir)]),
             "-p", "portwright.compare.pytest_plugin",
             "-p", "no:cacheprovider",
             "--rootdir", str(checks_dir),

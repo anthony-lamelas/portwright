@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from portwright.gates.canaries import build_mutant, canary_gate, list_mutants
-from portwright.gates.differential import _reach_problems, differential_gate, self_comparison_gate
+from portwright.gates.differential import _reach_problems, differential_gate, select_checks, self_comparison_gate
 from portwright.manifest import extract_api, raise_only_api
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -54,6 +54,26 @@ def test_apis_whose_original_only_raises_need_only_be_called(tmp_path):
     assert list(reach["rarely_returned"]) == ["filter.Filter.real"]
     assert reach["never_called"] == ["filter.Filter"]
     assert set(_reach_problems(stats, list(stats))["rarely_returned"]) == set(stats)
+
+
+def test_a_partial_gate_runs_only_the_checks_that_name_the_tasks_apis(tmp_path):
+    """Pygments' util gate timed out running checks for modules that were still stubs (#109)."""
+    (tmp_path / "test_util.py").write_text(
+        "def test_int():\n    same('util.get_int_opt', {}, 'x')\n"
+        "def test_lexer():\n    same('lexer.RegexLexer', 1)\n"
+    )
+    (tmp_path / "test_table.py").write_text(
+        "NAMES = ['util.Future', 'lexer.Lexer']\n"
+        "def test_any():\n    for name in NAMES:\n        same(name)\n"
+    )
+    (tmp_path / "test_yaml.py").write_text(
+        "def test_methods():\n    same(\"lexers.data.YamlLexer.\" + 'get_tokens', 1)\n"
+    )
+    (tmp_path / "test_other.py").write_text("def test_style():\n    same('style.Style', 1)\n")
+    found = select_checks(tmp_path, ["util.get_int_opt", "util.Future", "lexers.data.YamlLexer.get_tokens_unprocessed"])
+    assert found == [str(tmp_path / "test_table.py"), f"{tmp_path / 'test_util.py'}::test_int",
+                     f"{tmp_path / 'test_yaml.py'}::test_methods"]
+    assert select_checks(tmp_path, ["formatter.Formatter"]) is None
 
 
 def test_good_checks_pass_against_the_library_itself():
