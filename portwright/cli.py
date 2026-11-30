@@ -6,6 +6,7 @@ import argparse
 import dataclasses
 import json
 import os
+import shlex
 import signal
 import sys
 import time
@@ -69,6 +70,8 @@ def _load_or_create_config(options) -> Config:
         config.domain_review = True
     if options.model:
         config.model = options.model
+    if getattr(options, "ask_a_person", False):  # can be turned on for a run already started
+        config.arbitrations = 0
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(dataclasses.asdict(config), indent=1, default=str))
     return config
@@ -82,8 +85,30 @@ ROOT_REFUSAL = (
 
 
 def command_run(options) -> int:
+    """Run, recording how it started and how it ended, for ``keepalive`` (#116).
+
+    Ending on purpose (finished, stopped, paused, SIGTERM, refusing to start) leaves an
+    exit record, so keepalive won't relaunch it. A run that vanishes, as in a container
+    restart, or crashes, as when Docker dies under it, leaves none and is relaunched.
+    """
     if os.getuid() == 0:
         sys.exit(ROOT_REFUSAL)
+    from portwright import keepalive
+
+    keepalive.record_launch(Path(options.run_dir), getattr(options, "argv", None) or sys.argv[1:])
+    try:
+        code = _command_run(options)
+    except SystemExit as stop:
+        keepalive.record_exit(Path(options.run_dir), stop.code if isinstance(stop.code, int) else 1)
+        raise
+    except KeyboardInterrupt:
+        keepalive.record_exit(Path(options.run_dir), 130)
+        raise
+    keepalive.record_exit(Path(options.run_dir), code)
+    return code
+
+
+def _command_run(options) -> int:
     auth = Auth(options.auth)
     try:
         auth.check_environment()
@@ -177,7 +202,9 @@ def command_approve(options) -> int:
         # a person may find an approval broader than they meant and take it back.
         if options.value not in store.read().get(key, []):
             sys.exit(f"{options.value!r} isn't approved")
-        store.update(lambda data: data.update({key: [v for v in data[key] if v != options.value]}))
+        tag = f"crate {options.value}" if options.crate else options.value  # as the arbiter recorded it (#102)
+        store.update(lambda data: data.update({key: [v for v in data[key] if v != options.value],
+                                               "arbiter_approved": [v for v in data.get("arbiter_approved", []) if v != tag]}))
         print(f"Withdrew {options.value}. Run again with --redo final_review, so a fix round meets "
               "any difference it was hiding and the report is written again.")
         return 0
@@ -275,6 +302,14 @@ def command_retry(options) -> int:
     return 0
 
 
+def command_keepalive(options) -> int:
+    """Watch a run and bring it back after a container restart (#116)."""
+    from portwright import keepalive
+
+    return keepalive.keep_alive(Path(options.run_dir), minutes=options.minutes, interval=options.interval,
+                                wrap=shlex.split(options.wrap or ""), say=lambda text: print(text, flush=True))
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="portwright", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -305,6 +340,9 @@ def main(argv=None) -> int:
                           "of the port, as the drop_in gate (their tests run on the host, unsandboxed)")
     run.add_argument("--also-python", action="append", metavar="VERSION",
                      help="at the end, also compare on this Python version, such as 3.13 (repeatable; the image has 3.11 and 3.13)")
+    run.add_argument("--ask-a-person", action="store_true",
+                     help="stop for a person where the arbiter would otherwise decide (the domain review, "
+                          "frozen files, crates, differences when fix rounds run out)")
     run.add_argument("--max-agents", type=int)
     run.add_argument("--model")
     run.add_argument("--wait", action="store_true", help="wait out usage limits instead of pausing")
@@ -332,7 +370,15 @@ def main(argv=None) -> int:
     retry.add_argument("--attempts", type=int, default=3)
     retry.add_argument("--reason", required=True, help="why the task gets more attempts; agents see it")
     retry.set_defaults(handler=command_retry)
+    keep = commands.add_parser("keepalive", help="relaunch a run that died in a container restart, for up to --minutes")
+    keep.add_argument("--run-dir", required=True)
+    keep.add_argument("--minutes", type=float, default=110,
+                      help="how long to watch (default 110, under a cloud session's 2-hour background limit)")
+    keep.add_argument("--interval", type=float, default=60, help="seconds between checks")
+    keep.add_argument("--wrap", help="command to run the relaunch through, such as as-porter (run keepalive as root then)")
+    keep.set_defaults(handler=command_keepalive)
     options = parser.parse_args(argv)
+    options.argv = list(argv) if argv is not None else sys.argv[1:]
     return options.handler(options)
 
 
