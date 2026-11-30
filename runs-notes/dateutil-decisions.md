@@ -170,3 +170,29 @@ image was intact. The run resumed from checks at 16:25 UTC.
   builds. Memory pressure is the suspect, but there's no evidence yet. I resumed at 23:33 with a sampler
   writing `runs/dateutil/build/memlog.txt` every 15 s. If the log shows memory running out before a
   reboot, the next step is to lower concurrency (`--max-agents 1`) and record that as a decision.
+
+### H4 (#115). A failed argument killed the port's worker and counted against the task (00:30 UTC)
+- Symptom: tz_core-a1 (session 21, ~$3.55) was rejected with 452 kinds of difference. 435 of the 455
+  stored differences were calls whose arguments use `gettz(...)`, with the port side "crashed".
+- Cause: `gettz` is a parser-task API, so the tz_core build doesn't have it. On the port side the
+  argument expression raised AttributeError. `run_request` (portwright/compare/worker.py) decoded
+  arguments outside its `try`, so the worker exited with code 1. I reproduced it with a guarded worker
+  in the toolchain image.
+- Fix (6a77aa9): the worker returns `bad_argument`; the divergence is marked `argument_failed`. A task's
+  gate (partial work) doesn't count those, but the full comparison does. The tests are in
+  `tests/test_outcomes.py`; they fail on the old code, and test_compare.py passes.
+- Rerun: the orchestrator holds evaluation.py in memory, so I stopped it with `kill -TERM` on the Python
+  pid. The cleanup ran this time and no containers were left. Resumed at 00:33 UTC. tz_core-a2
+  (session 22) was judged with the old code and rejected, so tz_core has used 2 of its 5 attempts. The
+  real differences that remain, such as `tzoffset(0, 0)` against the original's `tzoffset(False, 0)`,
+  and the `tzstr`/`enfold` crashes, are the porter's to fix.
+
+### D3. Answer to tz_core's request "tzrange default relativedelta" (00:32 UTC)
+- Command: `portwright.cli decide --run-dir runs/dateutil "<no grant needed; relativedelta.rs isn't frozen; add a pub constructor there and call it from tz_core>"`
+- Why: the porter asked for a Rust hook in `mods/relativedelta.rs` so that tzrange's default deltas are
+  real relativedelta objects. That file isn't in run.json's frozen `shared` list (only the crate
+  skeleton is), it already exposes pub fns to other modules, and no gate stops a task from editing it.
+  So the request needs no grant, only the answer. Without one, the porter keeps the look-alike, and
+  `_start_delta`/`_end_delta` differ from the original in repr and equality.
+- Rejected alternatives: `grant` (it takes frozen paths, and this file isn't one), and ignoring the
+  request (the porter would keep a known difference).
