@@ -233,3 +233,13 @@ image was intact. The run resumed from checks at 16:25 UTC.
   `portwright-start-docker; nohup setsid as-porter .venv/bin/python -m portwright.cli run --run-dir runs/dateutil --lib dateutil --module dateutil --source target/src/dateutil --package src/dateutil --tests tests --url https://github.com/dateutil/dateutil --domain-review --vendor pc_re=pycompat/ports/pc_re/crates/pc-re-port-core --vendor pc_datetime=pycompat/ports/pc_datetime/crates/pc-datetime-port-core --max-agents 2 --also-python 3.13 --wait >> runs/dateutil.out 2>&1 < /dev/null &`
   This is a plain resume, with no --redo. Keep a background task running in this session while the run
   goes, or the VM tends to reboot.
+
+## Resumed (11:35 UTC, 2026-11-30)
+- The user said "you can resume all now" (relayed by the parent). The VM had restarted overnight, but
+  the run directory was intact.
+- I merged main (keepalive #116, 2ed7daa) as f32aa66. The only conflict was docs/harness-issues.md,
+  where both sides added rows; I kept both, in number order (102, 112–116).
+- `portwright-start-docker`, then a plain resume at 11:35:52. As root, `portwright.cli keepalive
+  --run-dir runs/dateutil --wrap as-porter` runs in the background. It relaunches the run after a
+  container restart and keeps the container awake; I restart it whenever it exits with code 0. The
+  20-minute check-ins are replaced by a 2-hour fallback.
