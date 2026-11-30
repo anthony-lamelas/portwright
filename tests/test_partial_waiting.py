@@ -52,8 +52,8 @@ def test_differences_from_an_unported_module_wait_while_work_is_partial(tmp_path
     candidate = package(tmp_path / "cand", UTIL, "")  # lexer is still a stub
     partial = differential_for(project(reference, checks), candidate["path"], apis=["util.esc"], max_examples=10)
     assert partial.passed, partial.summary
-    assert partial.details["waiting_on_other_tasks"] == ["toy.lexer"]
-    assert "wait on unported modules (toy.lexer)" in partial.summary
+    assert partial.details["waiting_on_other_tasks"] == ["toy.lexer.Lexer"]
+    assert "wait on unported modules (toy.lexer.Lexer)" in partial.summary
     final = differential_for(project(reference, checks), candidate["path"], max_examples=10)
     assert not final.passed
 
@@ -75,7 +75,18 @@ def test_a_name_missing_from_the_tasks_own_module_blocks(tmp_path, checks):
 
 def test_missing_modules_reads_import_attribute_and_input_errors():
     outcome = {"kind": "crashed", "input_error": {"message": "module 'toy.lexer' has no attribute 'Lexer'"}}
-    assert missing_modules(outcome, "toy") == {"toy.lexer"}
+    assert missing_modules(outcome, "toy") == {"toy.lexer.Lexer"}
     value = {"kind": "returned", "value": "('EXC', 'ImportError', \"cannot import name 'Lexer' from 'toy.lexer'\")"}
-    assert missing_modules(value, "toy") == {"toy.lexer"}
+    assert missing_modules(value, "toy") == {"toy.lexer.Lexer"}
+    assert missing_modules({"kind": "raised", "message": "No module named 'toy.lexers'"}, "toy") == {"toy.lexers"}
     assert missing_modules({"kind": "raised", "message": "No module named 'yaml'"}, "toy") == set()
+
+
+def test_a_name_another_task_owns_in_a_shared_module_waits():
+    """pygments.lexer holds lexer_base's Lexer and lexer_regex's RegexLexer."""
+    from portwright.evaluation import _owns
+    apis = ["lexer.Lexer", "lexer.Lexer.get_tokens"]
+    assert not _owns("pygments", apis, "pygments.lexer.RegexLexer")
+    assert _owns("pygments", apis, "pygments.lexer.Lexer")
+    assert _owns("pygments", apis, "pygments.lexer")
+    assert not _owns("pygments", apis, "pygments.lexers")

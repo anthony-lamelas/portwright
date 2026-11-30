@@ -103,7 +103,7 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
     waiting = {} if wanted is None else {
         signature: entry for signature, entry in in_scope.items()
         if entry.get("missing_count", 0) == entry["count"]
-        and not set(entry.get("missing_from", [])) & _own_modules(project.module, wanted)
+        and not any(_owns(project.module, wanted, name) for name in entry.get("missing_from", []))
     }
     blocking = {signature: entry for signature, entry in in_scope.items() if signature not in waiting}
     details = {
@@ -141,141 +141,19 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
         summary += f"; {details['not_compared']} not compared because the original timed out or crashed"
     if waiting:
         summary += (f"; {len(waiting)} kinds of difference wait on unported modules "
-                    f"({', '.join(details['waiting_on_other_tasks'])})")
+                    f"({', '.join(details['waiting_on_other_tasks'][:8])}"
+                    f"{', ...' if len(details['waiting_on_other_tasks']) > 8 else ''})")
     return GateResult("differential", True, summary, details)
 
 
-def _own_modules(package: str, apis) -> set[str]:
-    """Modules a task's APIs live in or under: ``util.Future.get`` gives pygments.util and deeper."""
-    own = set()
+def _owns(package: str, apis, missing: str) -> bool:
+    """Whether a missing name is the task's: one of its APIs, or a module holding them.
+
+    ``pygments.lexer.RegexLexer`` isn't lexer_base's, although lexer_base's
+    ``lexer.Lexer`` lives in the same module; a missing ``pygments.lexer`` module is.
+    """
     for api in apis:
-        parts = api.split(".")
-        if len(parts) == 1:
-            own.add(package)  # a name at the package root
-        for end in range(1, len(parts) + 1):
-            own.add(".".join([package, *parts[:end]]))
-    return own
-
-
-def _shared_problems(workspace: Path, shared: dict) -> list[str]:
-    problems = []
-    current = {}
-    for root in {name.split("/")[0] for name in shared}:
-        path = workspace / root
-        if path.is_dir():
-            current.update({f"{root}/{key}": value for key, value in hash_tree(path).items() if not key.startswith("target/")})
-        elif path.is_file():  # a frozen top-level file such as Cargo.toml
-            current[root] = hashlib.sha256(path.read_bytes()).hexdigest()
-    for name, expected in shared.items():
-        if current.get(name) != expected:
-            problems.append(f"{name} is frozen and can't be changed; file a request instead")
-    # A vendored crate is frozen whole: a file added inside one, such as a build.rs
-    # Cargo would run, changes it as much as an edit does.
-    vendored = {"/".join(name.split("/")[:2]) + "/" for name in shared if name.startswith("vendor/")}
-    for name in sorted(current):
-        if name not in shared and any(name.startswith(prefix) for prefix in vendored) and "/target/" not in name:
-            problems.append(f"{name} was added to a frozen vendored crate; file a request instead")
-    return problems
-
-
-def verify(
-    project: Project,
-    workspace: str | Path,
-    site: str | Path,
-    *,
-    apis=None,
-    upstream: bool = True,
-    check_license: bool = True,
-    seed: int = 0,
-    max_examples: int = 150,
-    target_dir=None,
-) -> Verification:
-    """Run gates from cheapest to most expensive, stopping at the first failure."""
-    workspace = Path(workspace)
-    gates: list[GateResult] = []
-
-    def done(gate: GateResult) -> bool:
-        gates.append(gate)
-        return gate.passed
-
-    integrity = integrity_gate(
-        workspace, project.module, core_crate=project.core_crate,
-        locked=project.locked, approved_crates=set(project.approved_crates),
-        strict_bindings=project.strict_bindings, bindings_dir=project.py_path, strict_pyo3=project.strict_pyo3,
-    )
-    shared = _shared_problems(workspace, project.shared)
-    if shared:
-        integrity.passed = False
-        integrity.details.setdefault("problems", []).extend(shared)
-        integrity.summary = f"{len(integrity.details['problems'])} integrity problems"
-    if not done(integrity):
-        return Verification(False, gates)
-    if not done(rust_quality_gate(workspace, py_crate_name=project.py_crate, target_dir=target_dir)):
-        return Verification(False, gates)
-    if check_license and project.license_text is not None:
-        if not done(license_gate(workspace, project.license_text, project.lib, target_dir=target_dir)):
-            return Verification(False, gates)
-    built = build_python_package(workspace, project.py_path, site, target_dir=target_dir)
-    if built.returncode != 0:
-        gates.append(GateResult("build", False, "the Python package failed to build", {"output": built.stderr[-3000:]}))
-        return Verification(False, gates)
-    gates.append(GateResult("build", True, "the Python package builds", {}))
-    site_text = str(Path(site).resolve())
-    # Checked before anything imports the package: maturin can be told to pack Python.
-    unpacked = site_problems(site_text, project.module)
-    if unpacked:
-        gates.append(GateResult("build", False, "the built package holds more than the compiled module", {"problems": unpacked}))
-        return Verification(False, gates)
-    differential = differential_for(project, site_text, apis=apis, seed=seed, max_examples=max_examples)
-    samples = differential.details.pop("samples", [])  # too big to keep in the run's state
-    if not done(differential):
-        return Verification(False, gates, site_text)
-    if upstream:
-        candidate = {**project.reference, "path": site_text}
-        if not done(upstream_gate(project.tests_visible, project.reference, candidate)):
-            return Verification(False, gates, site_text)
-    return Verification(True, gates, site_text, samples)
-
-
-def add_regressions(checks: str | Path, divergences: dict) -> int:
-    """Save failing inputs as permanent tests. Only harness code writes this file."""
-    path = Path(checks) / "regressions.json"
-    existing = json.loads(path.read_text()) if path.exists() else []
-    known = {json.dumps(item, sort_keys=True) for item in existing}
-    added = 0
-    for entry in divergences.values():
-        item = entry.get("input")
-        if item and json.dumps(item, sort_keys=True) not in known:
-            existing.append(item)
-            known.add(json.dumps(item, sort_keys=True))
-            added += 1
-    if added:
-        path.write_text(json.dumps(existing, indent=1))
-    runner = Path(checks) / "test_porter_regressions.py"
-    if not runner.exists() or runner.read_text() != REGRESSION_RUNNER:  # harness-owned, so keep it current
-        runner.write_text(REGRESSION_RUNNER)
-    return added
-
-
-REGRESSION_RUNNER = '''"""Generated by the harness: replays inputs that once found a difference."""
-
-import json
-from pathlib import Path
-
-import pytest
-
-from portwright.compare import same
-from portwright.compare.worker import Handles, decode
-
-CASES_PATH = Path(__file__).with_name("regressions.json")
-CASES = json.loads(CASES_PATH.read_text()) if CASES_PATH.exists() else []
-
-
-@pytest.mark.parametrize("case", CASES)
-def test_regression(case):
-    handles = Handles()
-    # Callbacks stay as expressions: each worker evaluates them with its own library.
-    args = [decode(item, handles, evaluate=False) for item in case["args"]]
-    kwargs = {key: decode(item, handles, evaluate=False) for key, item in case["kwargs"].items()}
-    same(case["target"], *args, **kwargs)
-'''
+        full = f"{package}.{api}"
+        if missing == full or full.startswith(missing + ".") or missing.startswith(full + "."):
+            return True
+    return False

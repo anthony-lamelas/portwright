@@ -347,25 +347,35 @@ class Pair:
 
 
 _MISSING_PATTERNS = (
-    re.compile(r"cannot import name '[^']+' from '([\w.]+)'"),
-    re.compile(r"module '([\w.]+)' has no attribute '[^']+'"),
-    re.compile(r"No module named '([\w.]+)'"),
+    # (pattern, whether it names an attribute after the module)
+    (re.compile(r"cannot import name '([^']+)' from '([\w.]+)'"), True),
+    (re.compile(r"module '([\w.]+)' has no attribute '([^']+)'"), True),
+    (re.compile(r"No module named '([\w.]+)'"), False),
 )
 
 
 def missing_modules(outcome, package: str) -> set[str]:
-    """The library's own modules an outcome reports a missing name in (#110).
+    """Names in the library an outcome reports missing, as dotted paths (#110).
 
-    Found in the exception text anywhere in the outcome: the call's own error, an
-    error the checks caught and returned as a value, or an input that couldn't be
-    built.
+    ``pygments.lexer.RegexLexer`` for a missing name, ``pygments.lexers`` for a missing
+    module. Names, not just modules: one module can hold several tasks' APIs, as
+    pygments.lexer holds lexer_base's Lexer and lexer_regex's RegexLexer. Found in the
+    exception text anywhere in the outcome: the call's own error, an error the checks
+    caught and returned as a value, or an input that couldn't be built.
     """
     text = json.dumps(outcome, default=str)
     found = set()
-    for pattern in _MISSING_PATTERNS:
-        for name in pattern.findall(text):
-            if name == package or name.startswith(package + "."):
-                found.add(name)
+    for pattern, with_name in _MISSING_PATTERNS:
+        for match in pattern.findall(text):
+            if with_name:
+                first, second = match
+                # "cannot import name N from M" vs "module M has no attribute N"
+                module, name = (second, first) if pattern.pattern.startswith("cannot") else (first, second)
+                path = f"{module}.{name}"
+            else:
+                module = path = match
+            if module == package or module.startswith(package + "."):
+                found.add(path)
     return found
 
 
