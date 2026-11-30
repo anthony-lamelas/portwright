@@ -29,3 +29,13 @@ under "Held for a person".
 ## Held for a person
 
 (none yet)
+
+## Paused (2026-11-30 03:19 UTC, at the user's request via the parent session)
+
+- Run stopped cleanly (SIGTERM) during the port phase; no porter or gate containers left; no fallback check-ins or watchers remain.
+- Gates so far: upstream_baseline, self_comparison (after #110), coverage 86.1%, canaries 150/150; design done (6 tasks: lexer, sql, engine, filters_basic, filters_indent, formatter_cli).
+- Lexer task: attempts 5 of 8 (3 extra from `retry`, #112). Its 6th attempt (debugger, session 14) was interrupted just after starting; the board shows it claimed, and a resume frees the claim and reruns attempt 6. Open problem: two real differences, `Lexer.set_SQL_REGEX` raising where the original accepts `keywords.PROCESS_AS_KEYWORD` as a rule action. Other tasks wait on the lexer.
+- Harness fixes pushed on this branch: #110 (stubs raising NotImplementedError exempt from the reach rule), #111 (argument expressions needing a later task's API are deferred while porting is partial), #112 (`portwright.cli retry`).
+- Resume (as root, from /home/user/portwright, Docker running — `portwright-start-docker` if not):
+  `nohup setsid bash -c "bash /tmp/claude-0/run.sh; echo EXIT \$?" > /tmp/claude-0/run.log 2>&1 < /dev/null & disown`
+  where /tmp/claude-0/run.sh is: `unset ANTHROPIC_API_KEY; exec as-porter env -u ANTHROPIC_API_KEY .venv/bin/python -m portwright.cli run --run-dir runs/sqlparse --lib sqlparse --module sqlparse --source target/src/sqlparse --package sqlparse --tests tests --url https://github.com/andialbrecht/sqlparse --auth subscription --wait --also-python 3.13 --dependents sqlparse`
