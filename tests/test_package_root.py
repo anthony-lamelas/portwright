@@ -1,0 +1,178 @@
+"""A port can make its package root match the original's (open item AD, #120).
+
+maturin's own __init__.py re-exports only the compiled module's __all__, and the integrity
+gate pinned that text, so dateutil's port could never give `dateutil` a `__version__`, an
+importable `zoneinfo` kept out of `__all__`, or private submodules: 7 of its last 24
+upstream failures. The package root is now the harness's own file, which also copies the
+names the compiled module lists in `__wrapper_names__`, and nothing else.
+"""
+
+import json
+import shutil
+import subprocess
+import sys
+import textwrap
+
+from portwright.gates.integrity import integrity_gate, site_problems
+from portwright.scaffold import package_root, package_root_path, write_scaffold
+
+from test_integrity_strict import BINDINGS, fake_site, make_port
+
+
+def _package(tmp_path, native_source, module="pkg"):
+    """The package root over a pure-Python stand-in for the compiled module."""
+    package = tmp_path / "site" / module
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text(package_root(module))
+    (package / f"{module}.py").write_text(textwrap.dedent(native_source))
+    return tmp_path / "site"
+
+
+def _run(site, code):
+    done = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {str(site)!r})\n{code}"],
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+NATIVE = """
+    import sys, types
+    __doc__ = "The package."
+    __all__ = ["parse", "tz"]
+    __version__ = "4.0.0"
+    def parse(text):
+        return text.upper()
+    tz = types.ModuleType("pkg.tz")
+    zoneinfo = types.ModuleType("pkg.zoneinfo")
+    _version = types.ModuleType("pkg._version")
+    for _sub in (tz, zoneinfo, _version):
+        sys.modules[_sub.__name__] = _sub
+    __wrapper_names__ = ("__version__", "zoneinfo", "_version", "__getattr__", "__path__")
+    def __getattr__(name):
+        if name == "lazy":
+            return "loaded lazily"
+        raise AttributeError(name)
+    __path__ = ["/somewhere/else"]
+"""
+
+
+def test_the_root_shows_all_and_the_wrapper_names_and_nothing_else(tmp_path):
+    site = _package(tmp_path, NATIVE)
+    seen = _run(site, textwrap.dedent("""
+        import json, pkg, importlib
+        star = {}
+        exec("from pkg import *", star)
+        print(json.dumps({
+            "version": pkg.__version__, "doc": pkg.__doc__, "all": pkg.__all__,
+            "star": sorted(k for k in star if not k.startswith("__")),
+            "zoneinfo": pkg.zoneinfo.__name__, "private": importlib.import_module("pkg._version").__name__,
+            "lazy": pkg.lazy, "path_is_its_own": pkg.__path__ != ["/somewhere/else"],
+            "leftovers": [k for k in vars(pkg) if k.startswith("_portwright") or k == "_name"],
+        }))
+    """))
+    assert seen == {
+        "version": "4.0.0", "doc": "The package.", "all": ["parse", "tz"], "star": ["parse", "tz"],
+        "zoneinfo": "pkg.zoneinfo", "private": "pkg._version", "lazy": "loaded lazily",
+        "path_is_its_own": True, "leftovers": [],
+    }
+
+
+def test_without_wrapper_names_it_matches_maturins_root(tmp_path):
+    site = _package(tmp_path, 'from types import ModuleType\n__all__ = ["f"]\ndef f():\n    return 1\ndef g():\n    return 2\n')
+    seen = _run(site, 'import json, pkg\nprint(json.dumps(sorted(k for k in vars(pkg) if not k.startswith("__"))))')
+    assert seen == ["f", "pkg"], "only __all__ and the compiled module itself, as maturin's root gives"
+
+
+def _with_root(tmp_path):
+    port = make_port(tmp_path)
+    pyproject = port / BINDINGS / "pyproject.toml"
+    pyproject.write_text(pyproject.read_text() + 'python-source = "python"\n')
+    root = port / BINDINGS / "python" / "textkit" / "__init__.py"
+    root.parent.mkdir(parents=True)
+    root.write_text(package_root("textkit"))
+    return port, root
+
+
+def _problems(port):
+    return integrity_gate(port, "textkit", core_crate="textkit-core", strict_bindings=True,
+                          bindings_dir=BINDINGS).details["problems"]
+
+
+def test_the_gate_accepts_the_package_root_only_unchanged(tmp_path):
+    port, root = _with_root(tmp_path)
+    assert _problems(port) == []
+    root.write_text(package_root("textkit") + "import textkit_original\n")
+    assert any("restore it unchanged" in p for p in _problems(port))
+
+
+def test_nothing_else_may_ride_along_in_python_source(tmp_path):
+    port, root = _with_root(tmp_path)
+    (root.parent / "helpers.py").write_text("def f():\n    pass\n")
+    (root.parent / "evil.pth").write_text("import os\n")
+    found = _problems(port)
+    assert any("helpers.py" in p for p in found) and any("evil.pth" in p for p in found)
+
+
+def test_python_source_must_be_the_harness_folder(tmp_path):
+    port, _ = _with_root(tmp_path)
+    pyproject = port / BINDINGS / "pyproject.toml"
+    pyproject.write_text(pyproject.read_text().replace('python-source = "python"', 'python-source = "src_py"'))
+    assert any("python-source must be 'python'" in p for p in _problems(port))
+
+
+def test_an_installed_package_root_passes_the_site_check(tmp_path):
+    site = fake_site(tmp_path)
+    (site / "textkit" / "__init__.py").write_text(package_root("textkit"))
+    assert site_problems(site, "textkit") == []
+    (site / "textkit" / "__init__.py").write_text(package_root("textkit").replace("del _portwright_native", "import os"))
+    assert site_problems(site, "textkit") == ["textkit/__init__.py: the wheel may only hold the compiled module and its metadata"]
+
+
+def test_new_ports_get_the_package_root(tmp_path):
+    write_scaffold(tmp_path, "lib", "lib", "MIT", "u", "c")
+    assert (tmp_path / package_root_path("lib-port-py", "lib")).read_text() == package_root("lib")
+    assert 'python-source = "python"' in (tmp_path / "crates" / "lib-port-py" / "pyproject.toml").read_text()
+
+
+def test_a_resumed_run_adds_the_package_root_to_an_older_port(tmp_path):
+    from portwright.scaffold import init_repo
+    from test_orchestration_guards import make_porter
+
+    porter = make_porter(tmp_path)
+    write_scaffold(porter.paths.port, "toy", "toy", "MIT", "https://example.invalid", "abc")
+    relative = package_root_path(porter.py_crate, "toy")
+    pyproject = porter.paths.port / "crates" / porter.py_crate / "pyproject.toml"
+    # As scaffolded before #120.
+    shutil.rmtree(porter.paths.port / "crates" / porter.py_crate / "python")
+    pyproject.write_text(pyproject.read_text().replace('python-source = "python"\n', ""))
+    init_repo(porter.paths.port)
+    porter.run_state.update(lambda d: d["shared"].update({f"crates/{porter.py_crate}/pyproject.toml": "old"}))
+    porter._log = lambda _: None
+    porter._adopt_package_root()
+    assert (porter.paths.port / relative).read_text() == package_root("toy")
+    import tomllib
+    assert tomllib.loads(pyproject.read_text())["tool"]["maturin"] == {"module-name": "toy", "python-source": "python"}
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=porter.paths.port, capture_output=True, text=True).stdout
+    assert status == "", "committed on the port's main branch"
+    assert porter.run_state.read()["shared"][f"crates/{porter.py_crate}/pyproject.toml"] != "old", "still frozen, at the new text"
+    porter._adopt_package_root()  # a second resume changes nothing
+    log = subprocess.run(["git", "log", "--oneline"], cwd=porter.paths.port, capture_output=True, text=True).stdout
+    assert log.count("package root") == 1
+
+
+def test_redo_recovers_the_kept_attempt_of_a_run_from_before_the_carry(tmp_path):
+    """#121: a run that stopped with a fix loop out of rounds, before the carry was saved."""
+    from portwright.scaffold import init_repo
+    from test_orchestration_guards import make_porter
+
+    porter = make_porter(tmp_path)
+    write_scaffold(porter.paths.port, "toy", "toy", "MIT", "https://example.invalid", "abc")
+    init_repo(porter.paths.port)
+    kept = porter.workspaces._git("rev-parse", "HEAD").stdout.strip()
+    porter.workspaces.keep(kept)
+    porter._log = lambda _: None
+    porter.run_state.update(lambda d: d.update(stopped="final_parity still failing after 5 rounds: 24 upstream tests fail"))
+    porter.redo_from("port")
+    assert porter.run_state.read()["fix_carry"]["final_parity"]["revision"] == kept
+    assert "24 upstream tests fail" in porter.run_state.read()["fix_carry"]["final_parity"]["rejection"]
+    assert porter._load_carry("final_parity") == (kept, porter.run_state.read()["fix_carry"]["final_parity"]["rejection"])
