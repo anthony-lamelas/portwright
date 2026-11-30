@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 
 
@@ -16,3 +18,21 @@ class GateResult:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+@contextmanager
+def stoppable_pool(workers: int):
+    """A thread pool whose queued work is dropped when the run is stopped.
+
+    A plain ``with ThreadPoolExecutor()`` waits for every queued item on the way out,
+    even when SIGTERM is what is unwinding the block. Markdown's run kept planting
+    mutants for an hour after it was told to stop (#119). Here a stop cancels what
+    hasn't started; only the items already running finish.
+    """
+    pool = ThreadPoolExecutor(max_workers=max(1, workers))
+    try:
+        yield pool
+    except BaseException:
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    pool.shutdown(wait=True)

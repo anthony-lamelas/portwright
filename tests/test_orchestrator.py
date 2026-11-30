@@ -325,3 +325,22 @@ def test_the_arbiter_accepts_a_librarys_domain_review_so_the_run_doesnt_stop(sou
     with pytest.raises(Exception, match="gaps a person should look at"):
         porter._phase_checks()
     assert not any(call.startswith("arbiter") for call in held.calls)
+
+
+def test_a_restarted_run_keeps_its_checks_round_and_feedback(source):
+    """Markdown's test writer ran as round 1 of 3 three times, with no feedback, because a
+    container restart lost both and the gates ran again on unchanged checks (#117)."""
+    agents = FakeAgents()
+    config = make_config(source, "checks-resume")
+    porter = Porter(config, agents)
+    porter._phase_intake()
+    porter._judge_checks = lambda: (True, "")
+    porter.run_state.update(lambda d: d.update(checks_rounds={"judged": 1, "feedback": "Self-comparison: get_index_for_name rarely returns"}))
+    porter._phase_checks()
+    prompts = [p for c, p in zip(agents.calls, agents.prompts) if c.startswith("test_writer")]
+    assert len(prompts) == 1 and "Round 2 of 2" in prompts[0]
+    assert "get_index_for_name rarely returns" in prompts[0]
+    assert porter.run_state.read()["checks_rounds"]["judged"] == 2
+    # A redo of the checks starts the rounds afresh.
+    porter.redo_from("checks")
+    assert "checks_rounds" not in porter.run_state.read()

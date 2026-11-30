@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from portwright.gates import GateResult
+from portwright.gates import GateResult, stoppable_pool
 from portwright.toolchain import run_in_toolchain
 
 FUZZ_CONTAINER_MEMORY = "3g"
@@ -21,7 +21,6 @@ def fuzz_gate(workspace, *, seconds_per_target: int = 60, target_dir=None, paral
     at 2 GB, in a 3 GB container, and the machine's gate pool decides how many run at
     once (``resources.GateBudget``).
     """
-    from concurrent.futures import ThreadPoolExecutor
 
     targets = list_fuzz_targets(workspace)
     if not targets:
@@ -47,7 +46,7 @@ def fuzz_gate(workspace, *, seconds_per_target: int = 60, target_dir=None, paral
         )
 
     crashes, memory_limit = {}, {}
-    with ThreadPoolExecutor(max_workers=max(1, parallel)) as pool:
+    with stoppable_pool(parallel) as pool:
         for target, done in pool.map(run, targets):
             if done.returncode == 0:
                 continue

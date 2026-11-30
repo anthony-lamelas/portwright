@@ -13,7 +13,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from portwright.gates import GateResult
+from portwright.gates import GateResult, stoppable_pool
 from portwright.gates.differential import PYTEST_EXIT_OK, PYTEST_EXIT_TESTS_FAILED, run_checks
 from portwright.toolchain import build_python_package, run_in_toolchain
 
@@ -70,7 +70,6 @@ def mutation_gate(
     The sample is split across ``parallel`` workers, each with its own copy of the
     source, build directory and package folder, so they never share files.
     """
-    from concurrent.futures import ThreadPoolExecutor
 
     work_dir = Path(work_dir).resolve()
     copy = work_dir / "source"
@@ -133,7 +132,7 @@ def mutation_gate(
 
     caught, missed, unviable = [], [], 0
     reasons: dict[str, int] = {}
-    with ThreadPoolExecutor(max_workers=workers) as pool:
+    with stoppable_pool(workers) as pool:
         for results in pool.map(work, range(workers)):
             for verdict, label in results:
                 if verdict == "caught":

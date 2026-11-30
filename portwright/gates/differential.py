@@ -124,16 +124,23 @@ def is_built_port(path: str | Path) -> bool:
 def _reach_problems(stats: dict, api: list[str] | None) -> dict:
     """Find APIs the checks never call, or call only with inputs that fail."""
     never_called = sorted(set(api or []) - set(stats))
-    never_returned = {}
+    never_returned, abstract = {}, []
     for name, counts in sorted(stats.items()):
         ratio = counts["returned"] / counts["calls"]
+        if not counts["returned"] and set(counts.get("raised") or {}) == {"NotImplementedError"}:
+            # An abstract method, such as Markdown's Extension.extendMarkdown: the
+            # original raises NotImplementedError for every input, so no check could
+            # make it return, and the gate failed every round (#118). The checks still
+            # compare the port's error with the original's.
+            abstract.append(name)
+            continue
         if ratio < MIN_RETURN_RATIO:
             never_returned[name] = {
                 "calls": counts["calls"],
                 "returned": counts["returned"],
                 "raised": counts["raised"],
             }
-    return {"never_called": never_called, "rarely_returned": never_returned}
+    return {"never_called": never_called, "rarely_returned": never_returned, "abstract": abstract}
 
 
 def differential_gate(

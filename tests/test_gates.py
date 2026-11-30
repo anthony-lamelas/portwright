@@ -295,3 +295,49 @@ def test_a_person_can_withdraw_an_approval(tmp_path):
     assert porter.run_state.read()["approved_differences"] == ["g outcome.kind"]
     with pytest.raises(SystemExit, match="isn't approved"):
         main(["approve", "--run-dir", run_dir, "--remove", "f outcome.args.v[0].v"])
+
+
+def test_an_abstract_method_doesnt_fail_the_reach_check():
+    """Markdown's Extension.extendMarkdown raises NotImplementedError for every input, so no
+    check could make it return and the self-comparison failed every round (#118)."""
+    from portwright.gates.differential import _reach_problems
+
+    stats = {
+        "Extension.extendMarkdown": {"calls": 169, "returned": 0, "raised": {"NotImplementedError": 169}},
+        "Registry.get_index_for_name": {"calls": 784, "returned": 35, "raised": {"ValueError": 749}},
+        "always_fails": {"calls": 9, "returned": 0, "raised": {"NotImplementedError": 4, "TypeError": 5}},
+    }
+    reach = _reach_problems(stats, ["Extension.extendMarkdown", "Registry.get_index_for_name", "always_fails"])
+    assert reach["abstract"] == ["Extension.extendMarkdown"]
+    # Only an API that raises nothing but NotImplementedError is let off; the rest still count.
+    assert set(reach["rarely_returned"]) == {"Registry.get_index_for_name", "always_fails"}
+
+
+def test_a_stopped_run_drops_the_gate_work_still_queued():
+    """Markdown's run kept planting mutants for an hour after SIGTERM, because leaving a
+    thread pool waited for every queued item (#119)."""
+    import threading
+    import time
+
+    from portwright.gates import stoppable_pool
+
+    ran = []
+    first = threading.Event()
+
+    def work(item):
+        ran.append(item)
+        first.set()
+        time.sleep(0.2)
+        return item
+
+    started = time.monotonic()
+    with pytest.raises(SystemExit):
+        with stoppable_pool(1) as pool:
+            results = pool.map(work, range(50))
+            first.wait(5)
+            raise SystemExit(143)  # what the run's SIGTERM handler raises
+    assert time.monotonic() - started < 3
+    time.sleep(0.5)
+    assert len(ran) < 5, ran
+    with stoppable_pool(2) as pool:  # and without a stop, everything runs
+        assert list(pool.map(lambda x: x * 2, range(5))) == [0, 2, 4, 6, 8]

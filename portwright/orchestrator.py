@@ -177,6 +177,8 @@ class Porter:
             raise ValueError(f"unknown phase {phase!r}; phases are {', '.join(PHASES)}")
         later = set(PHASES[PHASES.index(phase):])
         self.run_state.update(lambda d: d.update(phases_done=[p for p in d["phases_done"] if p not in later], stopped=None))
+        if "checks" in later:
+            self.run_state.update(lambda d: d.pop("checks_rounds", None))  # a redo starts the rounds afresh (#117)
         self._log(f"redo from {phase}, by request")
 
     def _coverage_hints(self) -> str:
@@ -860,9 +862,16 @@ class Porter:
         self._review_domain()
         config = self.config
         api_list = "\n".join(self.api)
-        feedback = ""
+        # A resumed run carries on from the last judged round, with that round's
+        # feedback. Both used to live only here, so every container restart sent the
+        # test writer back to round 1 with no feedback, and the gates ran again on
+        # unchanged checks (#117).
+        saved = self.run_state.read().get("checks_rounds") or {}
+        done, feedback = saved.get("judged", 0), saved.get("feedback", "")
         passed = False
-        for round_number in range(1, config.check_rounds + 1):
+        if done >= config.check_rounds:
+            self._log(f"  the checks failed all {done} rounds before the restart")
+        for round_number in range(done + 1, config.check_rounds + 1):
             prompt = (
                 f"Write the checks for `{config.module}`.\nPublic API from the manifest:\n{api_list}\n"
                 f"Python source: /work/upstream/src. Visible upstream tests: /work/upstream/tests.\n"
@@ -872,6 +881,7 @@ class Porter:
                 prompt += f"\n\nThe harness found these gaps in your current checks:\n{feedback}"
             self._agent("test_writer", f"checks{round_number}", prompt, self._test_writer_mounts())
             passed, feedback = self._judge_checks()
+            self.run_state.update(lambda d, n=round_number, f=feedback: d.update(checks_rounds={"judged": n, "feedback": f}))
             if passed:
                 broken = self._broken_benchmarks()
                 if broken:
