@@ -47,3 +47,8 @@ Command: `portwright.cli decide --run-dir runs/markdown "Approved Python imports
 ### 4. Resumed
 
 `run --redo checks` at 19:11 UTC, after the container restarted: Docker was started again, and the image and run state had survived.
+
+### 5. Resumed after a second container reboot (2026-11-30 00:14 UTC)
+- The container rebooted during the checks phase's mutation gate (last heartbeat 23:17 UTC), killing the harness. No gate result was lost: coverage had passed and self_comparison had failed, which was going to send the work back to the test writer anyway.
+- Command: `portwright-start-docker`, then `as-porter /home/user/run-markdown.sh` with no `--redo`, so the run picks up from its saved state. The previous log is kept as /home/user/markdown-run-1.log.
+- Rejected alternative: `--redo checks`. It would throw away the coverage result and the test writer's work for no gain.
