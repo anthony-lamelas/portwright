@@ -1090,7 +1090,7 @@ class Porter:
             return None
         if not self.workspaces.changed_since_branch(workspace):
             return None
-        self._log(f"  {task_id}: a person's ruling changed its gate since the last rejection; checking that work again first")
+        self._log(f"  {task_id}: its gate changed since the last rejection (a ruling, or a reopen after a harness fix); checking that work again first")
         # Not a seed any agent session will see: the next attempt is gated on seed + attempts + 1.
         return self._merge_task(task_id, workspace, self.config.seed + 100_000 + task["attempts"])
 
