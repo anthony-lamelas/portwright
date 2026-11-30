@@ -44,6 +44,13 @@ under "Held for a person".
 - **Why:** engine blocked again after 10 attempts. I ran its gate by hand on attempt 10's code (seed + 12345): 518 kinds, of which 515 are one cause. A missing attribute's AttributeError text says `'builtins.Token' object has no attribute ...` where the original says `'Token' object ...`; type and everything else match. Two debuggers tried to change PyO3's dotted type name and couldn't. A `__getattr__` that raises the original's exact message looks like a small, real fix, so the reason now says so. The other two are real: `Identifier.get_array_indices` and `Statement.get_type` called unbound on another sql class raise where the original returns.
 - **Alternatives rejected:** approving the 515. It's only CPython message text, so it would be harmless, but there's no pattern approval: each difference has its own signature through its input expression, and new inputs would bring new ones. Fixing the port is also within reach. If the fix fails, this stays held as a harmless difference, with a note that approval needs a pattern-level rule.
 
+### 5. Approved the native engine package's repr, and reopened engine with 3 more attempts (2026-11-30 17:20 UTC)
+
+- **Commands:** `as-porter .venv/bin/python -m portwright.cli approve --run-dir runs/sqlparse "engine outcome.value.repr"`; `as-porter .venv/bin/python -m portwright.cli retry --run-dir runs/sqlparse --task engine --attempts 3 --reason "... TokenList.token_next ... does 'idx += 1' before it touches self ..."`
+- **Why:** engine blocked again after 14 attempts. The `__getattr__` hint worked: a hand-run gate of attempt 14's code with the same seed as before (seed + 12345) went from 518 kinds to 254, with the class-name messages and both real bugs fixed. 253 of the 254 are one cause: `TokenList.token_next` called on a leaf Token with a non-int idx raises AttributeError where the original raises TypeError. The original runs `idx += 1` before touching `self`. Under the default ruling for wrong-type input, the exception type must match, so it gets fixed, not approved. The last kind is the `engine` package's repr without a `from` path, the same host artifact as decision 3.
+- **Alternative rejected:** approving the 253 as misuse of an unbound method. The default rulings require the same exception type even for wrong-type input, and the fix is a reordering.
+- **Open:** a hand-run gate with another seed (seed + 23456) had a check process killed at its 4 GB memory limit, so one generated input blows up memory on one side. The run's own gates haven't hit it. If the full gate does, I'll find the input.
+
 ## Held for a person
 
 (none yet)
