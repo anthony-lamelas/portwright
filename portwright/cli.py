@@ -233,7 +233,7 @@ def command_reopen(options) -> int:
     A task blocked after its last attempt stayed blocked: approve and grant reopen only
     the tasks their answer covers, so a run stopped by a harness bug couldn't resume
     after the fix. The task's last work is gated again before any session is paid for
-    (``Porter._regate_after_ruling``), and it gets one more attempt if that fails.
+    (``Porter._regate_after_ruling``), and it gets ``--attempts`` more if that fails.
     """
     run_dir = Path(options.run_dir).resolve()
     board = JsonStore(run_dir / "control" / "board.json")
@@ -247,7 +247,7 @@ def command_reopen(options) -> int:
                 continue
             task["status"] = "pending"
             task["claim"] = None
-            task["attempts"] = min(task["attempts"], config["max_attempts"] - 1)
+            task["attempts"] = min(task["attempts"], max(0, config["max_attempts"] - options.attempts))
             task["gate_basis"] = "reopened"  # differs from any real basis, so the last work is gated again
             reopened.append(name)
     board.update(reopen)
@@ -368,6 +368,7 @@ def main(argv=None) -> int:
     reopen = commands.add_parser("reopen", help="put blocked tasks back in the queue after a harness fix")
     reopen.add_argument("--run-dir", required=True)
     reopen.add_argument("--reason", required=True, help="what was fixed; agents see it")
+    reopen.add_argument("--attempts", type=int, default=1, help="attempts it gets if its last work still fails (default 1)")
     reopen.add_argument("tasks", nargs="+")
     reopen.set_defaults(handler=command_reopen)
     keep = commands.add_parser("keepalive", help="relaunch a run that died in a container restart, for up to --minutes")
