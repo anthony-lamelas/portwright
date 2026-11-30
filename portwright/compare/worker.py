@@ -525,6 +525,13 @@ def run_request(request, module, handles):
         # the port hasn't written yet, used to kill the worker, so a difference said
         # only "crashed". It stays a crash, with the reason kept (#110).
         return {"kind": "crashed", "input_error": _describe_exception(exc)}
+    # The inputs as built, before the call can change them. Inputs from Python
+    # expressions that use the library can already differ between the sides (#112).
+    try:
+        inputs = {"args": [canon(item, handles) for item in args],
+                  "kwargs": {key: canon(item, handles) for key, item in kwargs.items()}}
+    except Exception:
+        inputs = None
     captured = io.StringIO()
     outcome = {}
     with contextlib.redirect_stdout(captured), warnings.catch_warnings(record=True) as caught:
@@ -548,6 +555,7 @@ def run_request(request, module, handles):
         if request["op"] == "call":
             # Calls that construct a class get a subclass probe too (Session._probe).
             outcome["called_class"] = isinstance(target, type)
+    outcome["inputs"] = inputs
     outcome["args_after"] = [canon(item, handles) for item in args]
     outcome["kwargs_after"] = {key: canon(item, handles) for key, item in kwargs.items()}
     outcome["stdout"] = captured.getvalue()

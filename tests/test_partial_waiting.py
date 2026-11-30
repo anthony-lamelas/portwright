@@ -53,7 +53,7 @@ def test_differences_from_an_unported_module_wait_while_work_is_partial(tmp_path
     partial = differential_for(project(reference, checks), candidate["path"], apis=["util.esc"], max_examples=10)
     assert partial.passed, partial.summary
     assert partial.details["waiting_on_other_tasks"] == ["toy.lexer.Lexer"]
-    assert "wait on unported modules (toy.lexer.Lexer)" in partial.summary
+    assert "wait on other tasks (missing: toy.lexer.Lexer)" in partial.summary
     final = differential_for(project(reference, checks), candidate["path"], max_examples=10)
     assert not final.passed
 
@@ -90,3 +90,22 @@ def test_a_name_another_task_owns_in_a_shared_module_waits():
     assert _owns("pygments", apis, "pygments.lexer.Lexer")
     assert _owns("pygments", apis, "pygments.lexer")
     assert not _owns("pygments", apis, "pygments.lexers")
+
+
+def test_a_call_whose_inputs_differ_waits_while_work_is_partial(tmp_path):
+    """An input built from the port's other code can differ before the call (#112)."""
+    folder = tmp_path / "checks2"
+    folder.mkdir()
+    (folder / "test_util.py").write_text(
+        "from portwright.compare import same, PythonExpression\n"
+        "def test_esc():\n"
+        "    same('util.esc', 'a<b')\n"
+        "    same('util.esc', PythonExpression('__import__(\"toy.lexer\", fromlist=[\"_\"]).Lexer()'))\n"
+    )
+    reference = package(tmp_path / "ref", UTIL, LEXER + "    def __repr__(self): return 'L'\n")
+    candidate = package(tmp_path / "cand", UTIL, LEXER + "    def __repr__(self): return 'M'\n")
+    partial = differential_for(project(reference, folder), candidate["path"], apis=["util.esc"], max_examples=5)
+    assert partial.passed, partial.summary
+    assert partial.details["inputs_differ"] == 1
+    final = differential_for(project(reference, folder), candidate["path"], max_examples=5)
+    assert not final.passed

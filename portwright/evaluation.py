@@ -100,10 +100,12 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
     }
     # While work is partial, a difference that only ever came from a name missing in a
     # module this task doesn't own waits for the task that does (#110).
+    # So does one whose every call got different inputs on each side, built by Python
+    # expressions using code that isn't ported yet or isn't right yet (#112).
     waiting = {} if wanted is None else {
         signature: entry for signature, entry in in_scope.items()
-        if entry.get("missing_count", 0) == entry["count"]
-        and not any(_owns(project.module, wanted, name) for name in entry.get("missing_from", []))
+        if not any(_owns(project.module, wanted, name) for name in entry.get("missing_from", []))
+        and (entry.get("missing_count", 0) == entry["count"] or entry.get("inputs_differ_count", 0) == entry["count"])
     }
     blocking = {signature: entry for signature, entry in in_scope.items() if signature not in waiting}
     details = {
@@ -115,7 +117,8 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
         "broad_approvals": sorted({entry["broad"] for signature, entry in run.divergences.items()
                                    if signature not in approved and entry.get("broad") in approved}),
         "calls": sum(counts["calls"] for counts in run.stats.values()),
-        "waiting_on_other_tasks": sorted({module for entry in waiting.values() for module in entry["missing_from"]}),
+        "waiting_on_other_tasks": sorted({module for entry in waiting.values() for module in entry.get("missing_from", [])}),
+        "inputs_differ": len([entry for entry in waiting.values() if entry.get("inputs_differ_count", 0) == entry["count"]]),
         "waiting_differences": len(waiting),
         "stats": run.stats,
         "not_compared": sum(counts.get("not_compared", 0) for counts in run.stats.values()),
@@ -140,9 +143,12 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
     if details["not_compared"]:
         summary += f"; {details['not_compared']} not compared because the original timed out or crashed"
     if waiting:
-        summary += (f"; {len(waiting)} kinds of difference wait on unported modules "
-                    f"({', '.join(details['waiting_on_other_tasks'][:8])}"
-                    f"{', ...' if len(details['waiting_on_other_tasks']) > 8 else ''})")
+        names = details["waiting_on_other_tasks"]
+        summary += f"; {len(waiting)} kinds of difference wait on other tasks"
+        if names:
+            summary += f" (missing: {', '.join(names[:8])}{', ...' if len(names) > 8 else ''})"
+        if details["inputs_differ"]:
+            summary += f"; {details['inputs_differ']} of them got different inputs on each side"
     return GateResult("differential", True, summary, details)
 
 

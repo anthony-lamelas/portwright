@@ -207,6 +207,13 @@ class Worker:
         self.process = None
 
 
+def _without_inputs(outcome):
+    """An outcome without the inputs as built, which are judged apart (#112)."""
+    if isinstance(outcome, dict) and "inputs" in outcome:
+        return {key: value for key, value in outcome.items() if key != "inputs"}
+    return outcome
+
+
 def strip_handles(value):
     """Remove handle numbers, which only say how many objects were made before this one."""
     if isinstance(value, dict):
@@ -453,7 +460,7 @@ class Session:
             self.stats[api]["not_compared"] = self.stats[api].get("not_compared", 0) + 1  # reported in gate summaries
             difference = None
         else:
-            difference = find_difference(strip_handles(left), strip_handles(right))
+            difference = find_difference(strip_handles(_without_inputs(left)), strip_handles(_without_inputs(right)))
         if right.get("kind") == "refused":
             # The port ran code no port may run. Never approvable, whatever the original did.
             difference = (f"refused: {'; '.join(right.get('refused', []))[:300]}", "", "refused")
@@ -566,6 +573,10 @@ class Session:
             # that is another task's (#110); evaluation.differential_for decides.
             entry["missing_count"] = entry.get("missing_count", 0) + 1
             entry["missing_from"] = sorted(set(entry.get("missing_from", [])) | missing)
+        if "inputs" in left and strip_handles(left.get("inputs")) != strip_handles(right.get("inputs")):
+            # The call got different inputs on each side, built by Python expressions
+            # that use the library, so it says nothing about the API itself (#112).
+            entry["inputs_differ_count"] = entry.get("inputs_differ_count", 0) + 1
         message = (
             f"{api}({shown_args}) differs at {where}\n"
             f"  reference: {_short(reference_value)}\n"
