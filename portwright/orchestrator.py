@@ -1057,6 +1057,8 @@ class Porter:
         blocking = failed[0].details.get("divergences", {})
         if not blocking or any(signature_api(signature) in set(own_apis) for signature in blocking):
             return False
+        if any(not entry.get("input") for entry in blocking.values()):
+            return False  # a call on a stored object can't be replayed alone
         from portwright.toolchain import build_python_package
 
         head = self.workspaces.head()
@@ -1068,8 +1070,21 @@ class Porter:
                 return False
             site.mkdir(parents=True, exist_ok=True)
             (site / "ok").write_text(head)
-        on_main = differential_for(self.project(), str(site), apis=gated_apis, seed=seed, max_examples=self.config.examples)
-        new = sorted(set(blocking) - set(on_main.details.get("divergences", {})))
+        # Replay each difference's own recorded input on main. Gating main afresh missed
+        # most of them: a check stops at its first difference, so where main has other
+        # bugs, later calls never ran there.
+        replay = self.paths.build / "replay" / task_id
+        if replay.exists():
+            shutil.rmtree(replay)
+        replay.mkdir(parents=True)
+        add_regressions(replay, blocking)
+        from portwright.gates.differential import run_checks
+
+        run = run_checks(replay, self.reference, {**self.reference, "path": str(site)}, seed=seed,
+                         approved=sorted(self.run_state.read()["approved_differences"]))
+        seen = {json.dumps(entry.get("input"), sort_keys=True) for entry in run.divergences.values()}
+        new = sorted(signature for signature, entry in blocking.items()
+                     if json.dumps(entry["input"], sort_keys=True) not in seen)
         if new:
             self._log(f"  {task_id}: {len(new)} of {len(blocking)} kinds of difference in merged APIs aren't on main; they block")
             return False
