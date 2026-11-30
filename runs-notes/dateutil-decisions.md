@@ -243,3 +243,35 @@ image was intact. The run resumed from checks at 16:25 UTC.
   --run-dir runs/dateutil --wrap as-porter` runs in the background. It relaunches the run after a
   container restart and keeps the container awake; I restart it whenever it exits with code 0. The
   20-minute check-ins are replaced by a 2-hour fallback.
+
+### Status, 13:30 UTC
+- Final fix rounds 1–4 since the resume (sessions 35–40, ~$2.9) were all rejected. The debuggers'
+  latest attempt passes the full differential, with no differences across 119,551 calls. It fails
+  only upstream_tests: 4312/4352 pass, 24 failures block (16 more use mocks and don't block).
+  The blocking failures: package surface (`__version__`, `__all__`, `_version`/`_tzdata_impl`
+  modules), tzlocal tests that set TZ inside the process, and tzfile/zoneinfo tests that change
+  TZPATH or hide tzdata.
+- Checked for a harness cause, and found none. `test_version_matches_distribution_metadata` passes on
+  the original because the toolchain image has python-dateutil 4.0.0 installed (a dependency of
+  freezegun). The port gets the same metadata once its `__version__` is "4.0.0". I also checked that
+  nothing leaks: the port's `dateutil` is a regular package, and no module is loaded from the installed
+  copy.
+- At 12:50 the automatic arbiter (session 37) granted `mods/mod.rs`, ruled that the package surface must
+  match the original, and held two items for a person. I decided both:
+
+### D5. Widen the lib.rs grant to the package surface (13:30 UTC)
+- Command: `portwright.cli decide --run-dir runs/dateutil "Widening the earlier grant of ... lib.rs ... package surface ..."`.
+  `grant` said lib.rs isn't frozen, so my D4 reason text was the only limit.
+- Why: requests lib_rs_version_all and lib_rs_root_attrs ask for `__version__`, `__all__`, a lazy
+  `zoneinfo` with its warning, and importable `_version`/`_tzdata_impl` modules. That's the original's
+  surface, and the upstream tests check it.
+- Rejected alternative: keeping D4's narrower wording. That would leave 7 upstream tests failing on
+  package metadata the port is supposed to match.
+
+### D6. Decline relaxing the integrity check's allowed imports (13:30 UTC)
+- Command: `portwright.cli decide --run-dir runs/dateutil "... allow sys, time and importlib.resources ...: declined ..."`
+- Why: the binding layer may not import sys or time, so that a port can't call CPython's code. The
+  TZ and tzdata tests can be met from Rust: read TZ at call time, and use libc tzset/localtime_r. A test
+  that truly can't be matched becomes a proposed difference, judged at the end.
+- Rejected alternative: adding sys/time to the allowed imports. That would weaken a guard for every
+  port to pass a few tests here. It's also a harness change, not a port decision.
