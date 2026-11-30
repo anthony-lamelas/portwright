@@ -280,3 +280,18 @@ image was intact. The run resumed from checks at 16:25 UTC.
   original's module paths, and TZFILES/__radd__/rrule errors. It approved no differences and held
   nothing; `approved_differences` is still empty. That fits the policy. The extended rounds started at
   13:35 (session 42).
+
+### H5 (#117, open item AD). The package root can't match the original (15:20 UTC)
+- The extended rounds are stuck at 4314/4352 upstream tests. The debugger in session 45 found the cause
+  for the 7 import tests. The wheel's `dateutil/__init__.py` is maturin's default, `from .dateutil
+  import *` plus `__all__`, and the integrity gate pins that exact text. So `__version__`, an
+  importable `zoneinfo` that stays out of `__all__`, and `dateutil._version`/`_tzdata_impl` can't all
+  match the original. D5 allowed those changes, but the wrapper makes them impossible.
+- Not fixed in this run. It needs a harness-owned wrapper template, a change to the integrity pin and
+  to dropin.py, so harness Python would go into every port's wheel. That isn't a small fix, so it's a
+  design decision for the user. Recorded as open item AD in docs/harness-issues.md.
+- The other 17 failures (tzlocal under a changed TZ, TZPATH changes, tzdata hidden) are port work under
+  D6. The debuggers didn't propose differences for them.
+- Holding all 24 as crucial: a missing `__version__` is what a dependent's tests catch, and the TZ/TZPATH
+  tests are documented runtime settings with different results. Failing upstream tests also can't be
+  approved: `approve` takes differential signatures, not test IDs.
