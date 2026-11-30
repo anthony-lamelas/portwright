@@ -63,6 +63,12 @@ under "Held for a person".
 - **Why:** attempt 20 fixed the string-idx cases but reversed another: with `end='x'` on a leaf Token, the original raises AttributeError and the port now raises TypeError. My hint in decision 6 caused that. It put `range(start, end)` before touching `self`, but the original looks up `self._token_matching` (AttributeError on a leaf) right after `idx += 1`, before `end` is used. The new reason gives the exact order.
 - **Alternative rejected:** approving them. The default rulings require the same exception type, and the order is now spelled out.
 
+### 8. Approved the native cli module's repr, and reopened formatter_cli (2026-11-30 22:40 UTC)
+
+- **Commands:** `as-porter .venv/bin/python -m portwright.cli approve --run-dir runs/sqlparse "cli outcome.value.repr"`; `as-porter .venv/bin/python -m portwright.cli retry --run-dir runs/sqlparse --task formatter_cli --attempts 2 --reason "The only remaining difference ... is now approved ..."`
+- **Why:** formatter_cli blocked after 5 attempts with one kind of difference left: `sqlparse.cli`'s repr has no `from '<path>/cli.py'`, because the port's module is compiled. It's the same host artifact as decisions 3 and 5, and three debuggers proposed it without changing code.
+- **Alternative rejected:** a fake `__file__`. A harness rule that treats a module's source path in its repr as a host artifact would stop this recurring module by module. That's worth a harness issue after the run, not mid-run.
+
 ## Held for a person
 
 (none yet)
