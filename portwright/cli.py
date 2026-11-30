@@ -6,6 +6,7 @@ import argparse
 import dataclasses
 import json
 import os
+import shlex
 import signal
 import sys
 import time
@@ -84,8 +85,30 @@ ROOT_REFUSAL = (
 
 
 def command_run(options) -> int:
+    """Run, recording how it started and how it ended, for ``keepalive`` (#116).
+
+    Ending on purpose (finished, stopped, paused, SIGTERM, refusing to start) leaves an
+    exit record, so keepalive won't relaunch it. A run that vanishes, as in a container
+    restart, or crashes, as when Docker dies under it, leaves none and is relaunched.
+    """
     if os.getuid() == 0:
         sys.exit(ROOT_REFUSAL)
+    from portwright import keepalive
+
+    keepalive.record_launch(Path(options.run_dir), getattr(options, "argv", None) or sys.argv[1:])
+    try:
+        code = _command_run(options)
+    except SystemExit as stop:
+        keepalive.record_exit(Path(options.run_dir), stop.code if isinstance(stop.code, int) else 1)
+        raise
+    except KeyboardInterrupt:
+        keepalive.record_exit(Path(options.run_dir), 130)
+        raise
+    keepalive.record_exit(Path(options.run_dir), code)
+    return code
+
+
+def _command_run(options) -> int:
     auth = Auth(options.auth)
     try:
         auth.check_environment()
@@ -245,6 +268,14 @@ def command_grant(options) -> int:
     return 0
 
 
+def command_keepalive(options) -> int:
+    """Watch a run and bring it back after a container restart (#116)."""
+    from portwright import keepalive
+
+    return keepalive.keep_alive(Path(options.run_dir), minutes=options.minutes, interval=options.interval,
+                                wrap=shlex.split(options.wrap or ""), say=lambda text: print(text, flush=True))
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="portwright", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -299,7 +330,15 @@ def main(argv=None) -> int:
     grant.add_argument("--reason", required=True, help="what the change is for; agents see it")
     grant.add_argument("paths", nargs="+", help="frozen paths, as listed in control/run.json")
     grant.set_defaults(handler=command_grant)
+    keep = commands.add_parser("keepalive", help="relaunch a run that died in a container restart, for up to --minutes")
+    keep.add_argument("--run-dir", required=True)
+    keep.add_argument("--minutes", type=float, default=110,
+                      help="how long to watch (default 110, under a cloud session's 2-hour background limit)")
+    keep.add_argument("--interval", type=float, default=60, help="seconds between checks")
+    keep.add_argument("--wrap", help="command to run the relaunch through, such as as-porter (run keepalive as root then)")
+    keep.set_defaults(handler=command_keepalive)
     options = parser.parse_args(argv)
+    options.argv = list(argv) if argv is not None else sys.argv[1:]
     return options.handler(options)
 
 
