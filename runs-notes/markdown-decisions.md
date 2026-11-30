@@ -58,3 +58,10 @@ Command: `portwright.cli decide --run-dir runs/markdown "Approved Python imports
 - All scheduled check-ins are cancelled and no watchers are running.
 - State at the pause: checks phase, session 3 done. self_comparison FAIL (Extension.extendMarkdown, htmlparser.HTMLExtractor.handle_startendtag, util.Registry.get_index_for_name), coverage PASS 96.5%, canary gate not finished. Logs: /home/user/markdown-run-1.log and /home/user/markdown-run-2.log.
 - To resume: `portwright-start-docker`, then `cd /home/user/portwright && nohup setsid bash -c "as-porter /home/user/run-markdown.sh; echo EXIT \$?" > /home/user/markdown-run.log 2>&1 < /dev/null & disown`. Don't pass `--redo`: the run picks up from its saved state.
+
+### 7. Resumed at the user's go-ahead (2026-11-30 11:36 UTC)
+- The parent session passed on the user's "you can resume all now".
+- Merged main at 2ed7daa, which brings the arbiter (#102 on main) and keepalive (#116). My harness issues are renumbered #105–#107 in docs/harness-issues.md and in the code and test comments. The merge conflicts in README.md, report.py and harness-issues.md were resolved by keeping both sides. The touched test files pass (101 passed, 23 skipped).
+- Restarted the run with `portwright-start-docker` and `as-porter /home/user/run-markdown.sh`, with no `--redo`. It is back in the checks phase (session 4).
+- `portwright.cli keepalive --run-dir runs/markdown --wrap as-porter` runs as a root background task. The check-in is now a fallback every 2 hours.
+- The run no longer passes `--ask-a-person`, so main's arbiter makes the routine decisions in-run and holds crucial ones. That matches this run's policy. I'll still check its `control/agent_decisions.md` and `held.md` against the policy before publishing.
