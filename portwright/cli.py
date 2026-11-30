@@ -241,6 +241,40 @@ def command_grant(options) -> int:
     return 0
 
 
+def command_retry(options) -> int:
+    """Give a blocked task more attempts, as a person's answer after a harness fix (#112).
+
+    A task blocks after its attempts run out. When a harness bug, not the port, used
+    them up (sqlparse's lexer spent four on #111), there was no way back but editing
+    the board. The task keeps its workspace and attempt count, so the next session
+    builds on the last attempt in the same role, and the run's stop is lifted.
+    """
+    run_dir = Path(options.run_dir).resolve()
+    board = JsonStore(run_dir / "control" / "board.json")
+    found = {}
+
+    def reopen(data):
+        task = data.get("tasks", {}).get(options.task)
+        if task is None or task["status"] != "blocked":
+            found["status"] = None if task is None else task["status"]
+            return
+        task["status"] = "pending"
+        task["claim"] = None
+        task["extra_attempts"] = task.get("extra_attempts", 0) + options.attempts
+        found["status"] = "reopened"
+    board.update(reopen)
+    if found["status"] != "reopened":
+        print(f"Task {options.task} is {found['status'] or 'unknown'}, not blocked; nothing to do")
+        return 1
+    decisions = run_dir / "control" / "human_decisions.md"
+    decisions.parent.mkdir(parents=True, exist_ok=True)
+    with decisions.open("a", encoding="utf-8") as handle:
+        handle.write(f"- Task {options.task} was given {options.attempts} more attempts. {options.reason.strip()}\n")
+    _reopen_stopped(JsonStore(run_dir / "control" / "run.json"))
+    print(f"Reopened {options.task} with {options.attempts} more attempts")
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="portwright", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -292,6 +326,12 @@ def main(argv=None) -> int:
     grant.add_argument("--reason", required=True, help="what the change is for; agents see it")
     grant.add_argument("paths", nargs="+", help="frozen paths, as listed in control/run.json")
     grant.set_defaults(handler=command_grant)
+    retry = commands.add_parser("retry", help="give a blocked task more attempts, e.g. after a harness fix")
+    retry.add_argument("--run-dir", required=True)
+    retry.add_argument("--task", required=True)
+    retry.add_argument("--attempts", type=int, default=3)
+    retry.add_argument("--reason", required=True, help="why the task gets more attempts; agents see it")
+    retry.set_defaults(handler=command_retry)
     options = parser.parse_args(argv)
     return options.handler(options)
 

@@ -1013,7 +1013,7 @@ class Porter:
                 return MERGED
             # The next session should see the current failure, or the conflict markers it left.
             task = {**task, "failure": regated.detail}
-        if task["attempts"] >= self.config.max_attempts:
+        if task["attempts"] >= self.config.max_attempts + task.get("extra_attempts", 0):
             self._drop_target(task_id)  # its worktree stays, in case a person reopens it
             return BLOCKED, f"gave up after {task['attempts']} attempts: {task['failure'][-1500:]}"
         role = "debugger" if task["attempts"] >= self.config.debugger_after else "porter"
