@@ -14,7 +14,7 @@ from pathlib import Path
 
 from portwright import arbiter, resources
 from portwright.agents import AgentResult, AgentSession, Backend, LimitReached
-from portwright.evaluation import Project, Verification, add_regressions, differential_for, verify
+from portwright.evaluation import Project, Verification, add_regressions, differential_for, signature_api, verify
 from portwright.gates import GateResult
 from portwright.gates.bench import load_benchmarks, performance_gate, run_benchmarks, run_native_benchmarks, speedups
 from portwright.gates.canaries import canary_gate, confirm_written_canaries, load_written_canaries
@@ -1030,7 +1030,7 @@ class Porter:
                 if item.name == "differential" and not item.passed:
                     add_regressions_later = item.details.get("divergences", {})
                     self._pending_regressions(add_regressions_later)
-            if not verdict.passed:
+            if not verdict.passed and not self._only_preexisting(task_id, verdict, [*done_apis, *apis], apis, seed):
                 return False, verdict.for_agent()
             return self._task_coverage(task_id, path)
         merged = self.workspaces.merge(task_id, workspace, gate)
@@ -1039,6 +1039,43 @@ class Porter:
             self.workspaces.discard(task_id)
             self._drop_target(task_id)
         return merged
+
+    def _only_preexisting(self, task_id: str, verdict: Verification, gated_apis, own_apis, seed: int) -> bool:
+        """Whether a failed merge gate failed only on differences main already has (#113).
+
+        A merge gate re-checks every merged API on fresh inputs. Code merged under partial
+        gates (#110, #112) still had bugs, so each new task met them, one per attempt, and
+        its debuggers fixed other tasks' code a cause at a time while the run stalled.
+        Differences in the task's own APIs always block. The rest block only when the
+        current main build, gated the same way (same seed, same APIs, so the same checks
+        and inputs), doesn't show them; those that it shows are left for the fix rounds,
+        as pending regressions.
+        """
+        failed = [gate for gate in verdict.gates if not gate.passed]
+        if len(failed) != 1 or failed[0].name != "differential":
+            return False
+        blocking = failed[0].details.get("divergences", {})
+        if not blocking or any(signature_api(signature) in set(own_apis) for signature in blocking):
+            return False
+        from portwright.toolchain import build_python_package
+
+        head = self.workspaces.head()
+        site = self.paths.build / "sites" / f"main-{head[:12]}"
+        if not (site / "ok").exists():
+            built = build_python_package(self.paths.port, f"crates/{self.py_crate}", site, target_dir=self._target("main"))
+            if built.returncode != 0:
+                self._log(f"  {task_id}: couldn't build main to compare against; its differences block")
+                return False
+            site.mkdir(parents=True, exist_ok=True)
+            (site / "ok").write_text(head)
+        on_main = differential_for(self.project(), str(site), apis=gated_apis, seed=seed, max_examples=self.config.examples)
+        new = sorted(set(blocking) - set(on_main.details.get("divergences", {})))
+        if new:
+            self._log(f"  {task_id}: {len(new)} of {len(blocking)} kinds of difference in merged APIs aren't on main; they block")
+            return False
+        self._log(f"  {task_id}: all {len(blocking)} kinds of difference are in merged APIs and already on main; "
+                  "left to the fix rounds as pending regressions")
+        return True
 
     def _task_coverage(self, task_id: str, path: Path) -> tuple[bool, str]:
         """Measure how much of the task's new Rust the checks run, before it merges.
