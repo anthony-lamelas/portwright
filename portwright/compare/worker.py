@@ -521,8 +521,16 @@ def run_request(request, module, handles):
     occurrence is recorded (filter "always"), so a warning Python would show once per
     place in the code is compared on every call, on both sides alike.
     """
-    args = [decode(item, handles) for item in request.get("args", [])]
-    kwargs = {key: decode(item, handles) for key, item in request.get("kwargs", {}).items()}
+    try:
+        args = [decode(item, handles) for item in request.get("args", [])]
+        kwargs = {key: decode(item, handles) for key, item in request.get("kwargs", {}).items()}
+    except BaseException as exc:
+        # A check's argument expression failed here, before the target was reached:
+        # dateutil's tz checks build tzinfo arguments with gettz, which a later task
+        # ports. The worker used to die on it, and the call counted as a crash of
+        # the API being called (#115).
+        return {**_describe_exception(exc), "kind": "bad_argument", "args_after": [], "kwargs_after": {},
+                "stdout": "", "warnings": []}
     captured = io.StringIO()
     outcome = {}
     with contextlib.redirect_stdout(captured), warnings.catch_warnings(record=True) as caught:

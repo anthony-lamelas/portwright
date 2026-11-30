@@ -209,3 +209,27 @@ def test_a_module_compares_by_name_not_by_the_file_it_was_loaded_from():
     canon = lambda value: strip_handles(worker.canon(value, worker.Handles()))  # noqa: E731
     assert not find_difference(canon(loaded), canon(built))
     assert find_difference(canon(loaded), canon(other))
+
+
+def test_an_argument_that_fails_to_build_is_reported_not_fatal():
+    """A check's argument expression that raises (an API a later task ports) used to end
+    the worker, so the call counted as a crash of the API being called (#115)."""
+    handles = worker.Handles()
+    request = {"op": "call", "path": "dumps",
+               "args": [worker.encode(worker.PythonExpression("__import__('json').no_such_function()"))], "kwargs": {}}
+    import json as module
+    outcome = worker.run_request(request, module, handles)
+    assert outcome["kind"] == "bad_argument"
+    assert outcome["type"] == "AttributeError"
+
+
+def test_partial_work_is_not_blamed_for_arguments_only_the_port_could_not_build():
+    from portwright.evaluation import _blocking
+
+    divergences = {
+        "tz.datetime_exists <x> outcome.kind": {"count": 3, "broad": "tz.datetime_exists outcome.kind", "argument_failed": True},
+        "tz.tzoffset (int, int) outcome.value.repr": {"count": 1, "broad": "tz.tzoffset outcome.value.repr", "argument_failed": False},
+    }
+    partial = _blocking(divergences, set(), {"tz.datetime_exists", "tz.tzoffset"})
+    assert list(partial) == ["tz.tzoffset (int, int) outcome.value.repr"]
+    assert len(_blocking(divergences, set(), None)) == 2, "the full comparison still counts them"

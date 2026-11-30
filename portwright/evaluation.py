@@ -82,6 +82,22 @@ def is_approved(signature: str, entry: dict, approved: set) -> bool:
     return signature in approved or entry.get("broad") in approved
 
 
+def _blocking(divergences: dict, approved: set, wanted: set | None) -> dict:
+    """The differences that fail a gate: unapproved, and in ``wanted`` while work is partial.
+
+    While work is partial, a call whose arguments only the port couldn't build doesn't
+    count against the API called. Its argument expression uses an API another task
+    ports (dateutil's tz_core checks build tzinfos with gettz, a parser task API), and
+    those 435 differences rejected tz_core for work it couldn't do (#115). The full
+    comparison (``wanted`` None) still counts them.
+    """
+    return {
+        signature: entry for signature, entry in divergences.items()
+        if not is_approved(signature, entry, approved)
+        and (wanted is None or (signature_api(signature) in wanted and not entry.get("argument_failed")))
+    }
+
+
 def differential_for(project: Project, site: str, *, apis=None, seed=0, max_examples=150, timeout=10.0,
                      python_version: str | None = None) -> GateResult:
     """Compare with the original, counting only differences in ``apis`` while work is partial."""
@@ -92,10 +108,7 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
         approved=sorted(approved), python_version=python_version,
     )
     wanted = None if apis is None else set(apis)
-    blocking = {
-        signature: entry for signature, entry in run.divergences.items()
-        if not is_approved(signature, entry, approved) and (wanted is None or signature_api(signature) in wanted)
-    }
+    blocking = _blocking(run.divergences, approved, wanted)
     details = {
         "divergences": blocking,
         "samples": run.samples,

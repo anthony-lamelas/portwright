@@ -525,6 +525,9 @@ class Session:
         entry = self.divergences.setdefault(signature, {"count": 0})
         entry["broad"] = broad
         entry["count"] += 1
+        # Only the port couldn't build the arguments: the failure is in whatever API the
+        # argument expression calls, not in this one (see differential_for).
+        entry["argument_failed"] = right.get("kind") == "bad_argument" and left.get("kind") != "bad_argument"
         message = (
             f"{api}({shown_args}) differs at {where}\n"
             f"  reference: {_short(reference_value)}\n"
