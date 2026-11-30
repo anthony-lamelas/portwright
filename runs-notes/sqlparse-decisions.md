@@ -19,7 +19,12 @@ under "Held for a person".
 
 ## Decided by the agent
 
-(none yet)
+### 1. Reopened the blocked lexer task with 3 more attempts (2026-11-30 03:30 UTC)
+
+- **Command:** `as-porter .venv/bin/python -m portwright.cli retry --run-dir runs/sqlparse --task lexer --attempts 3 --reason "Four of its five attempts were spent on a harness bug (#111, fixed) ... Lexer.set_SQL_REGEX must accept keywords.PROCESS_AS_KEYWORD (and token types) as rule actions, as the original does."`
+- **Why:** attempts 1-4 failed on harness bug #111 (the checks build arguments with `sqlparse.parse`, a later task's API, and the worker crashed on the partial port), not on the lexer. With #111 fixed, attempt 5 went from 431 kinds of difference to 2, both real: `Lexer.set_SQL_REGEX` raises where the original accepts `keywords.PROCESS_AS_KEYWORD` as a rule action. The `retry` command (#112) was added for this; it keeps the workspace, so the next debugger builds on attempt 5.
+- **Alternative rejected:** approving the two differences. They are a different exception type on ordinary documented input (custom lexer rules, as sqlparse's docs show), so they are crucial and must be fixed, not approved. Also rejected: `--redo port`, which would throw away the lexer work.
+
 
 ## Held for a person
 
