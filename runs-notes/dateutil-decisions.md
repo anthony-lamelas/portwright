@@ -399,3 +399,7 @@ final_parity run cost ~$2.6.
   Or the user can tell me directly in this session. Then I run `portwright-start-docker`, the saved
   command plus `--redo port`, check for "final_parity: continuing from the last rejected attempt", and
   start keepalive.
+- 06:43 UTC: merged main 13d314d (PR #8: `pause`, `status`, docs/supervising-runs.md) as 2ad313f; no
+  conflicts, and no change to the allow rules. Still waiting for the user's import approvals. Once
+  they're given, I'll supervise the run as the doc describes: keepalive in the background, `status`
+  instead of logs, `pause` instead of SIGTERM, and one send_later fallback every 2 hours.
