@@ -145,3 +145,11 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
   - differential: no differences across 108,485 calls;
   - upstream tests: 558/558.
 - The run moved on to harden at 13:39.
+
+### harden cycle 1: address masking in error messages, harness #130 (2026-12-01 about 14:25 UTC)
+
+- `long1` gated main at 38 kinds, and round fix-long1-1 was rejected on 16. Its example was `wrong state name (<words object at 0x...>)`, which differs only in the address.
+- **Fixed in the harness rather than approved (#130):** the worker now masks addresses in exception messages, string args and warning messages.
+  - Rejected alternative: approve each address signature as it appears. That's harmless, but new inputs keep producing new signatures.
+  - Numbered 130 because the coordinating session's #129 is landing on main.
+- The run wasn't stopped: each gate mounts `worker.py` fresh.

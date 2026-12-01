@@ -34,6 +34,10 @@ DEPTH_LIMIT = 40
 _ADDRESS = re.compile(r"(?<=\bat )0x[0-9a-fA-F]+")
 
 
+def _unaddressed(value):
+    return _ADDRESS.sub("0x_", value) if isinstance(value, str) else value
+
+
 class PythonExpression:
     """A Python expression both sides evaluate, for inputs like callback functions."""
 
@@ -175,8 +179,11 @@ def _describe_exception(exc, depth=0, seen=()):
         "kind": "raised",
         "type": type(exc).__qualname__,
         "mro": [_class_name(cls) for cls in type(exc).__mro__],
-        "args": canon(exc.args, Handles(), depth + 1, seen),
-        "message": _safe(str, exc),
+        # Addresses are masked in messages too, as in reprs: the original's own differ
+        # from run to run, and pygments' "wrong state name (<words object at 0x...>)"
+        # needed an approval for every new input (#130).
+        "args": canon(tuple(_unaddressed(item) for item in exc.args), Handles(), depth + 1, seen),
+        "message": _unaddressed(_safe(str, exc)),
         "attributes": _exception_attributes(exc, depth, seen),
     }
 
@@ -347,7 +354,7 @@ _HIDDEN_BY_DEFAULT = (DeprecationWarning, PendingDeprecationWarning, ImportWarni
 def _describe_warnings(caught) -> list:
     """The warnings a call raised, in order: class and message, not where they came from."""
     return [
-        {"category": _class_name(item.category), "message": _safe(str, item.message)}
+        {"category": _class_name(item.category), "message": _unaddressed(_safe(str, item.message))}
         for item in caught
         if not issubclass(item.category, _HIDDEN_BY_DEFAULT)
     ]

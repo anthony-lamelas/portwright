@@ -331,3 +331,15 @@ def test_an_approved_difference_where_only_the_original_returns_an_object_goes_o
     session.approved = frozenset(entry["broad"] for entry in session.divergences.values())
     assert session.same("f") is None
     assert session.same("g") == {"t": "int", "v": "2"}
+
+
+def test_object_addresses_in_error_messages_are_ignored(compare):
+    """#130: pygments' "wrong state name (<words object at 0x...>)" differed on every run."""
+    body = "class C: pass\ndef f(): raise ValueError(f'wrong state name ({C()!r})')"
+    compare(body, "x = [object() for _ in range(99)]\n" + body).same("f")
+
+
+def test_other_hex_in_error_messages_is_still_compared(compare):
+    session = compare("def f(): raise ValueError('bad 0x1f')", "def f(): raise ValueError('bad 0xDEAD')")
+    with pytest.raises(Divergence):
+        session.same("f")
