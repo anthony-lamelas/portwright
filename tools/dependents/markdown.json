@@ -1,0 +1,31 @@
+{
+ "lib": "markdown",
+ "import_name": "markdown",
+ "distribution": "Markdown",
+ "python": "3.12.14",
+ "port": "ports/markdown",
+ "original": {
+  "git": "https://github.com/Python-Markdown/markdown",
+  "commit": "27c014198021f71442301319981a3ed366ae2ad1"
+ },
+ "dependents": [
+  {
+   "name": "pymdown-extensions",
+   "version": "13.1.2",
+   "git": "https://github.com/facelessuser/pymdown-extensions",
+   "commit": "dddbccdf7c1a6b33557ab3603a5b36932c1166f4",
+   "lock": "pymdown-extensions.lock",
+   "tests": ["tests"],
+   "test_requirements": ["pytest==9.1.1", "Pygments==2.19.2"]
+  },
+  {
+   "name": "markdown-callouts",
+   "version": "0.4.0",
+   "git": "https://github.com/oprypin/markdown-callouts",
+   "commit": "4ca849a18057192601f15a3bee7d47936da6dfb1",
+   "lock": "markdown-callouts.lock",
+   "tests": ["tests"],
+   "test_requirements": ["pytest==9.1.1", "pytest-golden==0.2.2"]
+  }
+ ]
+}

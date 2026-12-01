@@ -193,6 +193,9 @@ def run_tests(tests_dir: str | Path, side: dict, *, timeout: float = 900.0) -> d
             [
                 isolation.python(side.get("python", sys.executable)), "-m", "pytest", "tests",
                 "-q", "-p", "no:cacheprovider", "--import-mode=importlib",
+                # One module that won't collect must not stop the rest: pytest otherwise
+                # interrupts the whole session, and no test counts as passing (#106).
+                "--continue-on-collection-errors",
                 "-o", f"python_files={' '.join(TEST_FILE_PATTERNS)}",
                 "-c", os.devnull, "--rootdir", str(scratch), f"--junitxml={report}",
             ],
