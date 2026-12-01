@@ -487,3 +487,15 @@ labelled #125 here and landing on main as #129).
 - Harden: cycle 1 found 4 holdout failures (5057/5061), fixed by session 75. Cycle 2's long differential
   found 29, then 24 kinds of difference, fixed over sessions 76–78. At 17:41 main passes the differential
   (435,657 calls), upstream 4352/4352 and holdout 5061/5061; fuzz passes (9 targets). 78 sessions, ~$37.96.
+
+### H7. Probe differences saved as unreplayable regressions (20:30 UTC)
+- At 18:31 rust_mutation caught 16/33 mutants (48%, minimum 60%). The strengthen session (79, ~$4.35) was
+  discarded at 19:20 because self_comparison found "APIs rarely returning normally" for ZoneInfoFile,
+  isoparser, parserinfo and tzfile `[round trip]`. Cause: probe differences from final_parity were saved
+  in regressions.json with their probe label as the target and no arguments; replayed alone they only
+  raise. The main differential doesn't check reach, so only self_comparison saw it, and it would discard
+  every strengthening.
+- Fix f4f124e: save the top-level call that led to a probe, don't save method calls on stored objects,
+  and drop saved probe targets when regressions flush (also at the start of hardening). Two new tests in
+  tests/test_surface_probes.py fail on the old code; those plus test_compare.py and
+  test_orchestration_guards.py pass (56). Paused the run with `pause`, then resumed.
