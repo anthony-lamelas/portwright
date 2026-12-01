@@ -270,6 +270,42 @@ def command_grant(options) -> int:
     return 0
 
 
+def command_defer(options) -> int:
+    """Compare some of a task's APIs only once other tasks have merged (#131).
+
+    For a run planned before plans could say so: a task whose APIs run code of later
+    tasks can fail its gate on differences no change of its own fixes. Final parity
+    still compares every API. A task the harness blocked for that reason goes back in
+    the queue with fresh attempts, and its last rejected work is checked again first.
+    """
+    run_dir = Path(options.run_dir).resolve()
+    board = JsonStore(run_dir / "control" / "board.json")
+    tasks = board.read().get("tasks", {})
+    if options.task not in tasks:
+        sys.exit(f"no task {options.task!r}; tasks are {', '.join(tasks)}")
+    waits = [t.strip() for t in options.until.split(",") if t.strip()]
+    unknown = [t for t in waits if t not in tasks or t == options.task]
+    missing = [api for api in options.apis if api not in tasks[options.task]["apis"]]
+    if unknown or missing or not waits:
+        sys.exit(f"not other tasks: {unknown or waits}; not APIs of {options.task}: {missing}")
+
+    def change(data):
+        task = data["tasks"][options.task]
+        later = task.setdefault("judge_later", {})
+        for api in options.apis:
+            later[api] = sorted(set(later.get(api, [])) | set(waits))
+        if task["status"] == "blocked":
+            task.update(status="pending", attempts=0, claim=None)
+    board.update(change)
+    decisions = run_dir / "control" / "human_decisions.md"
+    with decisions.open("a", encoding="utf-8") as handle:
+        handle.write(f"- Task {options.task}: the gate compares {', '.join(options.apis)} only once "
+                     f"{', '.join(waits)} {'has' if len(waits) == 1 else 'have'} merged. {options.reason.strip()}\n")
+    _reopen_stopped(JsonStore(run_dir / "control" / "run.json"))
+    print(f"{options.task}: {len(options.apis)} APIs now wait for {', '.join(waits)}")
+    return 0
+
+
 def command_keepalive(options) -> int:
     """Watch a run and bring it back after a container restart (#116)."""
     from portwright import keepalive
@@ -351,6 +387,13 @@ def main(argv=None) -> int:
     grant.add_argument("--reason", required=True, help="what the change is for; agents see it")
     grant.add_argument("paths", nargs="+", help="frozen paths, as listed in control/run.json")
     grant.set_defaults(handler=command_grant)
+    defer = commands.add_parser("defer", help="compare some of a task's APIs only once other tasks have merged")
+    defer.add_argument("--run-dir", required=True)
+    defer.add_argument("--task", required=True)
+    defer.add_argument("--until", required=True, help="comma-separated tasks the APIs' behavior runs")
+    defer.add_argument("--reason", required=True, help="why; agents see it")
+    defer.add_argument("apis", nargs="+")
+    defer.set_defaults(handler=command_defer)
     keep = commands.add_parser("keepalive", help="relaunch a run that died in a container restart, for up to --minutes")
     keep.add_argument("--run-dir", required=True)
     keep.add_argument("--minutes", type=float, default=110,

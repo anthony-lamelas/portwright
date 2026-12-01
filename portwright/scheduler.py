@@ -36,13 +36,14 @@ class TaskBoard:
         self.lease_seconds = lease_seconds
         self.clock = clock
 
-    def add(self, task_id: str, apis: list[str], depends_on: list[str] | None = None, notes: str = "") -> None:
+    def add(self, task_id: str, apis: list[str], depends_on: list[str] | None = None, notes: str = "",
+            judge_later: dict[str, list[str]] | None = None) -> None:
         def change(data):
-            data["tasks"].setdefault(
-                task_id,
-                {"apis": apis, "depends_on": depends_on or [], "notes": notes,
-                 "status": PENDING, "attempts": 0, "failure": "", "claim": None},
-            )
+            task = {"apis": apis, "depends_on": depends_on or [], "notes": notes,
+                    "status": PENDING, "attempts": 0, "failure": "", "claim": None}
+            if judge_later:
+                task["judge_later"] = judge_later
+            data["tasks"].setdefault(task_id, task)
         self.store.update(change)
 
     def tasks(self) -> dict:

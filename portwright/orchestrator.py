@@ -953,6 +953,17 @@ class Porter:
             for dependency in task.get("depends_on", []):
                 if dependency not in ids:
                     problems.append(f"task {task.get('id')} depends on unknown task {dependency}")
+        for task in plan.get("tasks", []):
+            later = task.get("judge_later") or {}
+            if not isinstance(later, dict):
+                problems.append(f"task {task.get('id')}: judge_later must map an API to the tasks it waits for")
+                continue
+            for api, waits in later.items():
+                if api not in task.get("apis", []):
+                    problems.append(f"task {task.get('id')}: judge_later names {api}, which isn't one of its APIs")
+                for other in waits if isinstance(waits, list) else [waits]:
+                    if other not in ids or other == task.get("id"):
+                        problems.append(f"task {task.get('id')}: {api} waits for {other!r}, which isn't another task")
         seen: set = set()
         remaining = list(plan.get("tasks", []))
         while remaining:
@@ -1005,7 +1016,8 @@ class Porter:
                 continue
             atomic_write(plan_path, json.dumps(plan, indent=1))
             for task in plan["tasks"]:
-                self.board.add(task["id"], task["apis"], task.get("depends_on", []), task.get("notes", ""))
+                self.board.add(task["id"], task["apis"], task.get("depends_on", []), task.get("notes", ""),
+                               task.get("judge_later"))
             shared = {}
             for relative in plan.get("shared_paths", []):
                 path = self.paths.port / relative
@@ -1038,8 +1050,43 @@ class Porter:
         tried = self.paths.public / "tried" / f"{task_id}.md"
         if tried.exists():
             parts.append(f"Approaches already tried:\n{tried.read_text(encoding='utf-8')}")
+        waiting = self._waiting_apis(task_id)
+        if waiting:
+            parts.append(
+                "Implement these APIs too, but the gate doesn't compare them yet: they run code of tasks not merged "
+                "yet, and are judged once those merge, and at final parity:\n"
+                + "\n".join(f"- {api} (waits for {', '.join(waits)})" for api, waits in waiting.items()))
         parts.append(f"Check your work with: python -m portwright.agent_check port {' '.join(task['apis'])}")
         return "\n\n".join(parts)
+
+    def _waiting_apis(self, task_id: str) -> dict[str, list[str]]:
+        """A task's APIs whose comparison waits for tasks not merged yet (#131)."""
+        tasks = self.board.tasks()
+        later = tasks[task_id].get("judge_later") or {}
+        return {api: [t for t in waits if tasks.get(t, {}).get("status") != MERGED]
+                for api, waits in later.items()
+                if any(tasks.get(t, {}).get("status") != MERGED for t in waits)}
+
+    def _judged_apis(self, task_id: str) -> list[str]:
+        """The APIs a task's gate compares: every merged task's and its own, except those
+        that run code of tasks not merged yet.
+
+        A plan can't always order tasks so each one's APIs work alone. Markdown's
+        `markdown()` and `Markdown.convert` live with the Markdown class, which the block,
+        inline and HTML parsers build on, yet they can't convert anything until those
+        parsers exist. The gate compared them anyway, so the core task failed five
+        attempts on differences no change of its own could fix, and the run stopped
+        (#131). Final parity still compares every API.
+        """
+        tasks = self.board.tasks()
+        order = [t for t, task in tasks.items() if task["status"] == MERGED and t != task_id] + [task_id]
+        judged = []
+        for tid in order:
+            waiting = self._waiting_apis(tid) if tid == task_id else {
+                api: waits for api, waits in (tasks[tid].get("judge_later") or {}).items()
+                if any(t != task_id and tasks.get(t, {}).get("status") != MERGED for t in waits)}
+            judged += [api for api in tasks[tid]["apis"] if api not in waiting]
+        return judged
 
     def _handle_requests(self) -> str:
         """Tell agents what happened to their requests. Frozen files change only through the planner."""
@@ -1067,17 +1114,19 @@ class Porter:
         basis = {key: state.get(key) for key in ("approved_differences", "approved_crates", "shared")}
         if state.get("approved_imports"):  # only when set, so older runs keep their fingerprint
             basis["approved_imports"] = state["approved_imports"]
+        deferred = {t: task["judge_later"] for t, task in self.board.tasks().items() if task.get("judge_later")}
+        if deferred:  # a person's `defer` changes what a task's gate compares (#131)
+            basis["judge_later"] = deferred
         return hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()[:16]
 
     def _merge_task(self, task_id: str, workspace: Path, seed: int) -> MergeResult:
         """Gate a task's work on fresh inputs and merge it if it passes."""
-        done_apis = [api for t in self.board.tasks().values() if t["status"] == MERGED for api in t["apis"]]
-        apis = self.board.tasks()[task_id]["apis"]
+        judged = self._judged_apis(task_id)
         self.board.note(task_id, gate_basis=self._gate_basis())
 
         def gate(path: Path) -> tuple[bool, str]:
             verdict = verify(
-                self.project(), path, self._site(task_id), apis=[*done_apis, *apis],
+                self.project(), path, self._site(task_id), apis=judged,
                 upstream=False, seed=seed, max_examples=self.config.examples, target_dir=self._target(task_id),
             )
             for item in verdict.gates:

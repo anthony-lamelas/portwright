@@ -585,6 +585,13 @@ CHECK_CODE = "<portwright-check>"
 # Only these standard-library files may compile source they made up themselves:
 # namedtuple and dataclasses build methods from text.
 _STRING_COMPILERS = ("collections/__init__.py", "dataclasses.py")
+# Standard-library modules loaded before the guard is added. Importing them builds
+# typing.ForwardRef objects from string annotations, which compiles '<string>' inside
+# typing.py. Markdown's bindings may import importlib (a person approved it), but the
+# guard refused importlib.metadata, and one refusal poisoned the worker (#130).
+# typing.py itself stays off _STRING_COMPILERS: ForwardRef compiles any expression it
+# is given, so allowing it would let a port compile source of its own.
+_PRELOADED = ("importlib.metadata",)
 # Events that let code inside the process reach Python behavior a port must not use,
 # or the worker's own state.
 _ALWAYS_REFUSED = {
@@ -635,6 +642,8 @@ def install_guard(site):
     """
     import sysconfig
 
+    for name in _PRELOADED:
+        importlib.import_module(name)
     roots = []
     for path in (site, sysconfig.get_paths()["stdlib"], sysconfig.get_paths()["platstdlib"], os.path.dirname(os.path.abspath(__file__))):
         real = os.path.realpath(path)

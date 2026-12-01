@@ -1,0 +1,92 @@
+"""Judging an API only once the tasks it runs have merged (#131), and the worker guard
+letting an approved standard-library module load (#130)."""
+
+import json
+import subprocess
+import sys
+import types
+from pathlib import Path
+
+from portwright import cli
+from portwright.orchestrator import Porter
+from portwright.scheduler import MERGED, TaskBoard
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def _porter(board, api=()):
+    fake = types.SimpleNamespace(board=board, api=list(api))
+    for name in ("_validate_plan", "_waiting_apis", "_judged_apis"):
+        setattr(fake, name, types.MethodType(getattr(Porter, name), fake))
+    return fake
+
+
+def _board(tmp_path):
+    board = TaskBoard(tmp_path / "board.json")
+    board.add("core", ["Markdown", "markdown"], [], "", {"markdown": ["blocks", "inline"]})
+    board.add("blocks", ["BlockParser"], ["core"])
+    board.add("inline", ["InlinePattern"], ["core"])
+    return board
+
+
+def _merge(board, task_id):
+    board.store.update(lambda data: data["tasks"][task_id].update(status=MERGED))
+
+
+def test_an_api_is_judged_only_once_the_tasks_it_runs_have_merged(tmp_path):
+    board = _board(tmp_path)
+    porter = _porter(board)
+    assert porter._judged_apis("core") == ["Markdown"]
+    _merge(board, "core")
+    assert porter._judged_apis("blocks") == ["Markdown", "BlockParser"]
+    _merge(board, "blocks")
+    # The last task it waits for is the one being gated: it is compared there.
+    assert set(porter._judged_apis("inline")) == {"Markdown", "markdown", "BlockParser", "InlinePattern"}
+
+
+def test_a_plan_cant_defer_to_itself_or_to_unknown_tasks(tmp_path):
+    porter = _porter(_board(tmp_path), api=["a", "b"])
+    plan = {"tasks": [
+        {"id": "x", "apis": ["a"], "judge_later": {"a": ["x"], "b": ["y"]}},
+        {"id": "y", "apis": ["b"], "depends_on": ["x"]},
+    ]}
+    problems = "\n".join(porter._validate_plan(plan))
+    assert "waits for 'x', which isn't another task" in problems
+    assert "names b, which isn't one of its APIs" in problems
+    good = {"tasks": [{"id": "x", "apis": ["a"], "judge_later": {"a": ["y"]}}, {"id": "y", "apis": ["b"], "depends_on": ["x"]}]}
+    assert porter._validate_plan(good) == []
+
+
+def test_defer_reopens_a_blocked_task_and_tells_agents(tmp_path):
+    control = tmp_path / "control"
+    control.mkdir()
+    (control / "board.json").write_text(json.dumps({"tasks": {
+        "core": {"apis": ["markdown"], "depends_on": [], "notes": "", "status": "blocked", "attempts": 5,
+                 "failure": "gave up after 5 attempts", "claim": None},
+        "blocks": {"apis": ["B"], "depends_on": ["core"], "notes": "", "status": "pending", "attempts": 0,
+                   "failure": "", "claim": None}}}))
+    (control / "run.json").write_text(json.dumps({"stopped": "tasks not finished", "phases_done": ["report"]}))
+    assert cli.main(["defer", "--run-dir", str(tmp_path), "--task", "core", "--until", "blocks",
+                     "--reason", "it runs the parsers", "markdown"]) == 0
+    core = json.loads((control / "board.json").read_text())["tasks"]["core"]
+    assert core["status"] == "pending" and core["attempts"] == 0
+    assert core["judge_later"] == {"markdown": ["blocks"]}
+    assert "compares markdown only once blocks has merged" in (control / "human_decisions.md").read_text()
+    assert json.loads((control / "run.json").read_text())["stopped"] is None
+
+
+def test_the_guard_lets_importlib_metadata_load_but_still_refuses_forward_refs():
+    script = (
+        "from portwright.compare.worker import install_guard\n"
+        "allow, violations = install_guard('/nonexistent')\n"
+        "import importlib.metadata\n"
+        "importlib.metadata.entry_points(group='markdown.extensions')\n"
+        "import typing\n"
+        "try:\n"
+        "    typing.ForwardRef('__import__(\"os\")')\n"
+        "except PermissionError:\n"
+        "    print('refused')\n"
+    )
+    done = subprocess.run([sys.executable, "-c", script], cwd=REPO, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert done.stdout.strip() == "refused"
