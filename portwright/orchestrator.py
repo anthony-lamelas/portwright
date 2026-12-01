@@ -1318,6 +1318,23 @@ class Porter:
         verdict = check()
         # The last rejected attempt, so its work isn't redone, even after the run resumes.
         carried, rejection = self._load_carry(name)
+        if carried and not verdict.passed:
+            # Gate the kept attempt as it is first. Approvals and harness fixes made while
+            # the run was stopped can pass it; handed to a debugger instead, pygments'
+            # passing attempt was edited three rounds running and broke each time (#127).
+            task = f"fix-{name}-kept"
+            workspace = self.workspaces.create(task, start=carried)
+            merged = self.workspaces.merge(task, workspace, lambda path: self._gate_full(path, task))
+            self.workspaces.discard(task)
+            resources.remove_tree(self._target(task))
+            if merged.merged:
+                self._log(f"  {name}: the kept attempt passes as it is; merged")
+                carried, rejection = None, ""
+                self._save_carry(name, None, "")
+                verdict = check()
+            elif merged.reason == "gate":
+                rejection = merged.detail[-4000:]
+                self._save_carry(name, carried, rejection)
         earlier_requests = {path.name for path in (self.paths.control / "requests").glob("*.json")} if (self.paths.control / "requests").is_dir() else set()
         for round_number in range(1, self.config.fix_rounds + 1):
             if verdict.passed:

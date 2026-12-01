@@ -317,3 +317,17 @@ def test_a_submodule_path_doesnt_depend_on_what_the_worker_imported_before(tmp_p
         session.same("broken.f", 1)  # a submodule that fails to import raises its own error on both sides
     finally:
         session.close()
+
+
+def test_an_approved_difference_where_only_the_original_returns_an_object_goes_on(compare):
+    """#128: the port raised where the original returned an object, the difference was
+    approved, and reading the port's missing handle raised KeyError, ending the check."""
+    session = compare(
+        "class C: pass\ndef f(): return C()\ndef g(): return 2",
+        "def f(): raise ValueError('no')\ndef g(): return 2",
+    )
+    with pytest.raises(Divergence):
+        session.same("f")
+    session.approved = frozenset(entry["broad"] for entry in session.divergences.values())
+    assert session.same("f") is None
+    assert session.same("g") == {"t": "int", "v": "2"}

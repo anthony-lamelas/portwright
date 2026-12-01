@@ -106,3 +106,18 @@ Re-gating `refs/portwright/last-rejected` with `runs-logs/fix_gate.py` found 181
 - **Decided by the agent:** `portwright.cli approve --run-dir runs/pygments "lexers.special.RawTokenLexer.get_tokens_unprocessed <...RawTokenLexer(**{'compress': 'bz2'})> (python, str) outcome.value.v[8].v[1].repr"`. **Why:** the input line is `Token.Éa\t'\N{BULLET}'`; `\N{...}` escapes are out of the domain by ruling 3. **Rejected alternative:** sending debuggers to implement `\N{...}` name lookup, which the ruling excludes.
 
 With both fixes and this approval, the re-gate of the kept attempt shows no unapproved difference; integrity, Rust quality, license and build pass. Run relaunched.
+
+### final_parity: the resumed loop edited a passing attempt; harness #127 and #128 fixed (2026-12-01, about 12:47–13:20 UTC)
+
+- After the 11:38 relaunch, `main` gated at 149 kinds. The loop continued from e20e1e7, but a debugger edited it before any gate ran, and three rounds were rejected:
+  - Round 1 stopped on a harness `KeyError: 'handle'` (#128).
+  - Round 2 hit a refused import.
+  - Round 3 broke lexer instantiation in the upstream tests.
+  
+  The kept attempt then became round 3's broken revision (8249308).
+- **Paused the run** (`portwright.cli pause`) to fix the harness:
+  - **#127:** a resumed fix loop now gates its kept attempt as it stands before any debugger round.
+  - **#128:** `Session._call` no longer reads a handle the port's answer doesn't have.
+- **Decided by the agent:** reset `fix_carry.final_parity` in `control/run.json` and `refs/portwright/last-rejected` back to e20e1e7, the attempt whose re-gate showed no unapproved difference.
+  - Reason: 8249308 fails upstream tests on ordinary lexer instantiation, so building on it would throw away a passing attempt.
+  - Rejected alternative: leave the carry at 8249308 and let the debuggers repair their own regression, which costs rounds and puts a passing attempt at risk.

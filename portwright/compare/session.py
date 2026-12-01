@@ -477,6 +477,12 @@ class Session:
             return None
         value = left.get("value")
         if isinstance(value, dict) and value.get("t") in ("object", "callable"):
+            theirs = right.get("value")
+            if right.get("kind") != "returned" or not isinstance(theirs, dict) or "handle" not in theirs:
+                # The difference is already recorded. Reading a handle the port's answer
+                # doesn't have (it raised, was refused, returned a plain value) raised
+                # KeyError, which ended the check and hid its later calls (#128).
+                return None
             name = value.get("class") or api
             return Pair(self, name, value["handle"], right["value"]["handle"])
         return value
