@@ -469,3 +469,14 @@ after a 2-minute pause for H6).
 
 **Harness bugs fixed on this branch:** H1–H6 above (including #112–#115 and the package-root refresh,
 labelled #125 here and landing on main as #129).
+
+### D8. `warnings` refused; the outside-TZPATH error is raised in Rust (decided by the user, 16:02 UTC)
+- The user declined the `warnings` import in the coordinator's session; the coordinator relayed it. Reason:
+  `warnings.sys` is a plain module attribute, so the import would hand the port `sys` (and with it
+  `sys.modules` and the original library), the same hole as Pygments' declined re/enum imports.
+- `approve --python-import warnings` was not run. The ruling, via `decide`: "warnings is refused (it exposes
+  sys). For keys that leave TZPATH, gettz raises the same exception, with the same type and message, as the
+  original does under its filterwarnings('error') path, directly in Rust. Where the original only warns, use
+  PyO3's PyErr::warn (the C warning API, no import). All other logic stays in Rust."
+- 16:02 UTC: `portwright-start-docker`, the saved command plus `--redo port` (continuing from c995b29),
+  keepalive restarted, next fallback at 18:03.
