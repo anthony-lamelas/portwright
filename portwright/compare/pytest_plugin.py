@@ -67,6 +67,13 @@ def pytest_runtest_logfinish(nodeid, location) -> None:
     _write_progress()
 
 
+def pytest_runtest_teardown(item, nextitem) -> None:
+    # Fresh workers for each check, so the objects they keep don't pile up toward the
+    # memory cap over the whole run (#134).
+    if nextitem is not None:
+        session_module.current().fresh_workers()
+
+
 def pytest_runtest_logreport(report) -> None:
     if report.failed:
         _failures.append({"test": report.nodeid, "text": str(report.longrepr)[-FAILURE_TEXT_LIMIT:]})

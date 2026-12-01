@@ -371,6 +371,22 @@ class Session:
         self.reference.close()
         self.candidate.close()
 
+    def fresh_workers(self) -> None:
+        """Stop both workers, so the next call starts new ones.
+
+        A worker keeps every object a call returns, for later calls on it, and nothing
+        releases them, so over a long run both workers grew toward their memory cap. In
+        sqlparse's harden phase the port's worker, which used about 1.4x the original's
+        memory per object, reached the 1 GiB cap first and died on whatever call came
+        next: three unrelated inputs where the original returned normally, which no
+        debugger could reproduce (#134). Called between checks; no object passes from
+        one check to the next. The new workers start here rather than at the next call,
+        which would take the restart for a crash and drop that call's result.
+        """
+        self.reference.close()
+        self.candidate.close()
+        self.start()
+
     def same(self, target: str, /, *args, **kwargs):
         """Call ``target`` on both sides and raise Divergence if they differ."""
         return self._call(target, {"op": "call", "path": target}, (None, None), args, kwargs)
