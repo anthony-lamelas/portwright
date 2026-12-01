@@ -86,6 +86,14 @@ def _portwright_install(scope, native):
     for name, value in vars(native).items():
         if isinstance(value, types.ModuleType) and name not in lazy:
             sys.modules.setdefault(package + "." + name, value)
+    # The bindings may not import sys, which reaches every loaded module, the original's
+    # too. A port whose original reads the standard streams or argv when it is called,
+    # as a CLI does under a test's capsys or monkeypatch, gets them from this function
+    # instead (#129). It holds no reference to sys: no closure, no default, and sys isn't
+    # in its globals; it imports sys afresh each call and returns only these four.
+    use_streams = getattr(native, "__wrapper_use_streams__", None)
+    if use_streams is not None:
+        use_streams(_portwright_streams)
     if not lazy:
         return
     load = native.__wrapper_load__
@@ -136,8 +144,14 @@ def _portwright_install(scope, native):
     scope["__getattr__"] = __getattr__
 
 
+def _portwright_streams():
+    """(sys.stdin, sys.stdout, sys.stderr, sys.argv), as they are now."""
+    import sys
+    return sys.stdin, sys.stdout, sys.stderr, sys.argv
+
+
 _portwright_install(globals(), _portwright_native)
-del _portwright_install, _portwright_native
+del _portwright_install, _portwright_streams, _portwright_native
 '''
 
 
