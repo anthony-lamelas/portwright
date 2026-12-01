@@ -104,7 +104,7 @@ Command: `portwright.cli decide --run-dir runs/markdown "Approved Python imports
     - Waiting only for blocks, inline and html_parser: `Markdown(extensions=[...])` also needs the extension tasks, so the gate would still fail.
 - **Risk:** the last of `ext_extra` / `ext_toc` to merge will see every difference in these 16 APIs at once. Final parity is the backstop.
 
-## 12. Second deferral for core_markdown (2026-12-01 23:20 UTC)
+### 12. Second deferral for core_markdown (2026-12-01 23:20 UTC)
 
 After the relaunch (21:21, all 18 orchestrator tests passing with #130/#131), core_markdown was rejected twice more. The remaining differences were `Extension.getConfigs` calls that returned in the original and crashed in the port. The check `test_subclass_methods` (checks/test_subclass.py) builds each extension from setup code that imports `markdown.blockprocessors`, `markdown.inlinepatterns` and `markdown.extensions.attr_list`. The blocks, inline and ext_attr_list tasks own those modules, and they haven't merged, so the setup crashes. The same check also calls getConfigInfo, getConfig and setConfig.
 
