@@ -77,7 +77,8 @@ under "Held for a person".
 
 ## Held for a person
 
-(none yet)
+- **`sys` in the integrity gate's Python import allowlist** (held by the run's arbiter at 05:20 UTC on 2026-12-01; I agree it must be held). Two debugger rounds asked to add `sys` to `ALLOWED_PYTHON_IMPORTS` (portwright/gates/integrity.py:32) so `sqlparse.cli.main` can read and write the current `sys.stdin.buffer`, `sys.stdout` and `sys.stderr`, as the original does. Without it, 9 upstream `tests/test_cli.py` tests fail (they swap the streams with capsys/capfd, or monkeypatch them). The fix branch otherwise matches the original on every API (292,673 calls), and 436/447 upstream tests pass. It is held because it loosens an anti-cheating check: `sys` also reaches `sys.modules`, and so the original library. My recommendation: don't allow `sys` wholesale. Change the harness so the bindings may read only the attributes `sys.stdin`, `sys.stdout`, `sys.stderr` and `sys.argv`, with a check that rejects any other `sys` attribute, plus a red-team test. I have not made this change, because it is security-related and the policy holds those for a person.
+- The run's arbiter approved 4 differences on its own authority: `engine.FilterStack.enable_grouping (object, none|str|list|int) outcome.args.v[0].v`. These are the same TypeError type, and only the arity-error wording differs (PyO3's versus CPython's). I agree they are harmless CPython-internal message text.
 
 ## Paused (2026-11-30 03:19 UTC, at the user's request via the parent session)
 
