@@ -425,3 +425,6 @@ final_parity run cost ~$2.6.
 - The fix rounds rebase each attempt onto main before the gate, so attempts get the refreshed root.
   A debugger previewing in its own workspace may still see the old root flagged until its attempt is
   rebased.
+- 13:20 UTC: resumed with the saved command after the pause. The log says "updated the harness's
+  package root in the port", main_integrity passes again, and at 13:22 "final_parity: continuing from
+  the last rejected attempt (f1737bc49)", session 59. Keepalive is running; the next fallback is 15:19.
