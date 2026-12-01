@@ -233,3 +233,77 @@ def test_lazy_names_arent_imported_with_the_package(tmp_path):
     site = _package(tmp_path, LAZY_NATIVE)
     seen = _run(site, "import json, sys, pkg\nprint(json.dumps(['pkg.zoneinfo' in sys.modules, pkg.pkg.loads, 'pkg.tz' in sys.modules]))")
     assert seen == [False, [], True]
+
+
+STREAMS_NATIVE = """
+    import types
+    __all__ = ["cli"]
+    _streams = []
+    def __wrapper_use_streams__(getter):
+        _streams.append(getter)
+    def cli():
+        stdin, stdout, stderr, argv = _streams[0]()
+        stdout.write("out:" + stdin.read() + ":" + " ".join(argv[1:]))
+        stderr.write("err")
+"""
+
+
+def test_the_port_reads_the_streams_and_argv_as_they_are_when_called(tmp_path):
+    """sqlparse's test_cli.py swaps sys.stdin, stdout and stderr with capsys and monkeypatch (#129)."""
+    site = _package(tmp_path, STREAMS_NATIVE)
+    seen = _run(site, textwrap.dedent("""
+        import io, json, pkg
+        real = sys.stdout
+        sys.stdin, sys.stdout, sys.stderr = io.StringIO("SELECT 1"), io.StringIO(), io.StringIO()
+        sys.argv = ["sqlformat", "-", "-r"]
+        pkg.cli()
+        out, err = sys.stdout.getvalue(), sys.stderr.getvalue()
+        sys.stdout = real
+        print(json.dumps([out, err, len(pkg.pkg._streams)]))
+    """))
+    assert seen == ["out:SELECT 1:- -r", "err", 1]
+
+
+def test_the_streams_function_holds_no_reference_to_sys(tmp_path):
+    """The bindings may not import sys, which reaches the original library: the function
+    they're given must not hand it over either, by closure, default, globals or the
+    package's namespace."""
+    site = _package(tmp_path, STREAMS_NATIVE)
+    seen = _run(site, textwrap.dedent("""
+        import json, types, pkg
+        getter = pkg.pkg._streams[0]
+        reachable = [getter.__closure__, getter.__defaults__, getter.__kwdefaults__]
+        reachable += list(getter.__globals__.values()) + list(vars(pkg).values())
+        print(json.dumps({
+            "sys": any(value is sys for value in reachable),
+            "modules": any(isinstance(value, dict) and value is sys.modules for value in reachable),
+            "names": sorted(name for name in vars(pkg) if name.startswith("_portwright")),
+            "returns": [type(value).__name__ for value in getter()],
+        }))
+    """))
+    assert seen == {"sys": False, "modules": False, "names": [], "returns": ["TextIOWrapper", "TextIOWrapper", "TextIOWrapper", "list"]}
+
+
+def test_a_port_without_the_hook_gets_nothing(tmp_path):
+    site = _package(tmp_path, NATIVE)
+    assert _run(site, "import json, pkg\nprint(json.dumps(hasattr(pkg.pkg, '__wrapper_use_streams__')))") is False
+
+
+def test_a_resumed_run_brings_an_older_package_root_up_to_date(tmp_path):
+    """A port that got the #122 root gets the streams hook when its run resumes (#129)."""
+    from portwright.scaffold import init_repo
+    from test_orchestration_guards import make_porter
+
+    porter = make_porter(tmp_path)
+    write_scaffold(porter.paths.port, "toy", "toy", "MIT", "https://example.invalid", "abc")
+    root = porter.paths.port / package_root_path(porter.py_crate, "toy")
+    root.write_text(package_root("toy").replace("    use_streams = getattr", "    use_streams = None and getattr"))
+    init_repo(porter.paths.port)
+    porter._log = lambda _: None
+    porter._adopt_package_root()
+    assert root.read_text() == package_root("toy")
+    log = subprocess.run(["git", "log", "--oneline"], cwd=porter.paths.port, capture_output=True, text=True).stdout
+    assert "update the package root" in log
+    porter._adopt_package_root()
+    log = subprocess.run(["git", "log", "--oneline"], cwd=porter.paths.port, capture_output=True, text=True).stdout
+    assert log.count("package root") == 1
