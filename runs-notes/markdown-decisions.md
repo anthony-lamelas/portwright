@@ -103,3 +103,19 @@ Command: `portwright.cli decide --run-dir runs/markdown "Approved Python imports
     - Editing `board.json` by hand: there'd be no record and no test.
     - Waiting only for blocks, inline and html_parser: `Markdown(extensions=[...])` also needs the extension tasks, so the gate would still fail.
 - **Risk:** the last of `ext_extra` / `ext_toc` to merge will see every difference in these 16 APIs at once. Final parity is the backstop.
+
+## 12. Second deferral for core_markdown (2026-12-01 23:20 UTC)
+
+After the relaunch (21:21, all 18 orchestrator tests passing with #130/#131), core_markdown was rejected twice more. The remaining differences were `Extension.getConfigs` calls that returned in the original and crashed in the port. The check `test_subclass_methods` (checks/test_subclass.py) builds each extension from setup code that imports `markdown.blockprocessors`, `markdown.inlinepatterns` and `markdown.extensions.attr_list`. The blocks, inline and ext_attr_list tasks own those modules, and they haven't merged, so the setup crashes. The same check also calls getConfigInfo, getConfig and setConfig.
+
+Command:
+```
+as-porter .venv/bin/python -m portwright.cli defer --run-dir runs/markdown --task core_markdown --until blocks,inline,ext_attr_list --reason "..." Extension.getConfigs Extension.getConfigInfo Extension.getConfig Extension.setConfig
+```
+
+Reason: these checks can't pass until the modules they import exist. The deferral changes only when the APIs are compared. They are still compared once those three tasks merge, and again at final parity. No difference is approved.
+
+Rejected alternatives:
+- Approving the crash as a difference: it isn't harmless, and it would hide real bugs in these methods.
+- Moving the four APIs to a later task: that needs a re-plan (`--redo design`) and would throw away merged work.
+- Letting the task block again and re-planning then: that costs roughly two more agent sessions for the same outcome.
