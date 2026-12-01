@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -225,9 +226,27 @@ def verify(
     return Verification(True, gates, site_text, samples)
 
 
+# Saved before probe differences were saved under the call that led to them: names like
+# "Parser [round trip]" aren't APIs, so replaying them alone only raised.
+_PROBE_TARGET = re.compile(r" \[(?:round trip|subclass)\]$")
+
+
+def prune_regressions(checks: str | Path) -> int:
+    """Drop saved inputs that name a comparison probe instead of an API; return how many."""
+    path = Path(checks) / "regressions.json"
+    if not path.exists():
+        return 0
+    existing = json.loads(path.read_text())
+    kept = [item for item in existing if not _PROBE_TARGET.search(str(item.get("target", "")))]
+    if len(kept) != len(existing):
+        path.write_text(json.dumps(kept, indent=1))
+    return len(existing) - len(kept)
+
+
 def add_regressions(checks: str | Path, divergences: dict) -> int:
     """Save failing inputs as permanent tests. Only harness code writes this file."""
     path = Path(checks) / "regressions.json"
+    prune_regressions(checks)
     existing = json.loads(path.read_text()) if path.exists() else []
     known = {json.dumps(item, sort_keys=True) for item in existing}
     added = 0

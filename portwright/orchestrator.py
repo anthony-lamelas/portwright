@@ -14,7 +14,7 @@ from pathlib import Path
 
 from portwright import arbiter, resources
 from portwright.agents import AgentResult, AgentSession, Backend, LimitReached
-from portwright.evaluation import Project, Verification, add_regressions, differential_for, verify
+from portwright.evaluation import Project, Verification, add_regressions, differential_for, prune_regressions, verify
 from portwright.gates import GateResult
 from portwright.gates.bench import load_benchmarks, performance_gate, run_benchmarks, run_native_benchmarks, speedups
 from portwright.gates.canaries import canary_gate, confirm_written_canaries, load_written_canaries
@@ -1228,6 +1228,9 @@ class Porter:
         """Add saved failures to the locked checks. Only harness code may do this."""
         pending = self.paths.control / "pending_regressions.json"
         if not pending.exists():
+            if prune_regressions(self.paths.checks):
+                self._log("  dropped saved regression inputs that named a comparison probe instead of an API")
+                self._lock_checks()
             return
         add_regressions(self.paths.checks, json.loads(pending.read_text()))
         pending.unlink()
@@ -1395,6 +1398,7 @@ class Porter:
 
     def _phase_harden(self) -> None:
         config = self.config
+        self._flush_regressions()  # a resumed run may still hold inputs that can't be replayed
         self._add_fuzz_targets()
         for cycle in range(1, config.harden_cycles + 1):
             self._log(f"  harden cycle {cycle}")
