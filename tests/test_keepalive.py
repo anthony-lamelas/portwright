@@ -99,3 +99,46 @@ def test_run_records_its_launch_and_an_exit_when_it_refuses_to_start(tmp_path, m
         cli(["run", "--run-dir", str(run_dir), "--auth", "api_key"])
     assert json.loads((run_dir / "control" / keepalive.LAUNCH).read_text())["args"][:3] == ["run", "--run-dir", str(run_dir)]
     assert keepalive.status(run_dir)[0] == "exited", "a refusal is on purpose: keepalive mustn't retry it"
+
+
+def test_a_run_stopped_by_a_container_shutdown_is_relaunched(tmp_path):
+    """#123: a graceful shutdown sends SIGTERM, which looked like a person's pause."""
+    run_dir = _died_run(tmp_path)
+    (run_dir / "control" / keepalive.EXIT).write_text(
+        json.dumps({"pid": 2 ** 22 + 7, "code": 143, "boot": "before-the-restart"}))
+    assert keepalive.status(run_dir) == ("died", None)
+    wrap = _fake_run(tmp_path, 'open(control + "/run_exit.json", "w").write(json.dumps({"pid": os.getpid(), "code": 0}))\n')
+    assert keepalive.keep_alive(run_dir, minutes=1, interval=0.2, wrap=wrap, docker=lambda: "", say=lambda _: None) == 0
+    assert (run_dir / "control" / "argv.txt").exists(), "relaunched"
+
+
+def test_sigterm_in_this_boot_still_counts_as_stopped_on_purpose(tmp_path):
+    run_dir = _died_run(tmp_path)
+    _pid_record(run_dir, 2 ** 22 + 7)
+    (run_dir / "control" / keepalive.EXIT).write_text(
+        json.dumps({"pid": 2 ** 22 + 7, "code": 143, "boot": keepalive.boot_id()}))
+    assert keepalive.status(run_dir) == ("exited", 143)
+
+
+def test_a_pause_holds_across_a_restart_until_the_run_is_started_again(tmp_path):
+    run_dir = _died_run(tmp_path)
+    keepalive.pause(run_dir)
+    (run_dir / "control" / keepalive.EXIT).write_text(
+        json.dumps({"pid": 2 ** 22 + 7, "code": 143, "boot": "before-the-restart"}))
+    called = []
+    assert keepalive.keep_alive(run_dir, minutes=1, interval=0.1, docker=lambda: called.append(1) or "",
+                                say=lambda _: None) == 143
+    assert called == [], "a paused run isn't touched"
+    keepalive.record_launch(run_dir, ["run", "--run-dir", str(run_dir)])
+    assert not (run_dir / "control" / keepalive.PAUSED).exists(), "starting the run ends the pause"
+
+
+def test_pause_stops_a_running_run(tmp_path):
+    fake = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "portwright.cli", "run"])
+    try:
+        _pid_record(tmp_path, fake.pid)
+        assert "sent SIGTERM" in keepalive.pause(tmp_path)
+        assert fake.wait(timeout=10) != 0
+    finally:
+        fake.kill()
+    assert keepalive.status(tmp_path) == ("paused", None)
