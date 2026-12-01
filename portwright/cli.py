@@ -278,6 +278,23 @@ def command_keepalive(options) -> int:
                                 wrap=shlex.split(options.wrap or ""), say=lambda text: print(text, flush=True))
 
 
+def command_status(options) -> int:
+    """A short report on a run, for a check-in (#124)."""
+    from portwright import keepalive
+    from portwright.orchestrator import PHASES
+
+    print(keepalive.summary(Path(options.run_dir), PHASES, lines=options.lines))
+    return 0
+
+
+def command_pause(options) -> int:
+    """Stop a run so that keepalive leaves it stopped, even across a restart (#123)."""
+    from portwright import keepalive
+
+    print(keepalive.pause(Path(options.run_dir)))
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="portwright", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -337,10 +354,17 @@ def main(argv=None) -> int:
     keep = commands.add_parser("keepalive", help="relaunch a run that died in a container restart, for up to --minutes")
     keep.add_argument("--run-dir", required=True)
     keep.add_argument("--minutes", type=float, default=110,
-                      help="how long to watch (default 110, under a cloud session's 2-hour background limit)")
+                      help="how long to watch (default 110, under a cloud session's 2-hour background limit; 0 watches until the run ends)")
     keep.add_argument("--interval", type=float, default=60, help="seconds between checks")
     keep.add_argument("--wrap", help="command to run the relaunch through, such as as-porter (run keepalive as root then)")
     keep.set_defaults(handler=command_keepalive)
+    report = commands.add_parser("status", help="a short report on a run: alive, phase, cost, held items, last log lines")
+    report.add_argument("--run-dir", required=True)
+    report.add_argument("--lines", type=int, default=6)
+    report.set_defaults(handler=command_status)
+    pause = commands.add_parser("pause", help="stop a run so keepalive won't relaunch it, even after a restart")
+    pause.add_argument("--run-dir", required=True)
+    pause.set_defaults(handler=command_pause)
     options = parser.parse_args(argv)
     options.argv = list(argv) if argv is not None else sys.argv[1:]
     return options.handler(options)
