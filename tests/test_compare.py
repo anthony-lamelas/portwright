@@ -294,3 +294,26 @@ def test_long_expressions_keep_distinct_signatures():
     assert len(probe_label([first])) < 120
     assert probe_label([]) == ""
     assert probe_label(["lambda s:\n  s"]) == " <lambda s: s>"
+
+
+def test_a_submodule_path_doesnt_depend_on_what_the_worker_imported_before(tmp_path):
+    """``sub.f`` names what callers reach after ``import lib.sub`` (#126).
+
+    Pygments' package doesn't import ``pygments.formatters`` itself; the port's native
+    module does. After a worker restart, the original raised "module 'pygments' has no
+    attribute 'formatters'" for every formatter constructor, and the port returned.
+    """
+    sides = []
+    for name, init in (("ref", ""), ("cand", "from . import sub\n")):
+        side = make_library(tmp_path / name, init)
+        (tmp_path / name / "lib" / "sub.py").write_text("def f(x):\n    return x + 1\n")
+        (tmp_path / name / "lib" / "broken.py").write_text("raise ValueError('broken on import')\n")
+        sides.append(side)
+    session = Session(*sides, timeout=2.0)
+    session.start()
+    try:
+        session.same("sub.f", 1)
+        session.same("missing.f", 1)  # neither an attribute nor a submodule: AttributeError on both sides
+        session.same("broken.f", 1)  # a submodule that fails to import raises its own error on both sides
+    finally:
+        session.close()

@@ -313,8 +313,29 @@ def _resolve(request, module, handles):
         target = module
         path = request["path"].split(".")
     for name in path:
-        target = getattr(target, name)
+        target = _attribute(target, name)
     return target
+
+
+def _attribute(target, name):
+    """``target.name``, importing it first when ``target`` is a package and ``name`` its submodule.
+
+    A path such as ``formatters.other.NullFormatter`` names what callers reach after
+    ``import pygments.formatters.other``. A package only gets a submodule attribute once
+    something imports it, so plain getattr worked or raised AttributeError depending on
+    what the worker had happened to import before, as after a restart (#126).
+    """
+    try:
+        return getattr(target, name)
+    except AttributeError:
+        if not isinstance(target, types.ModuleType) or not hasattr(target, "__path__"):
+            raise
+        try:
+            return importlib.import_module(f"{target.__name__}.{name}")
+        except ModuleNotFoundError as exc:
+            if exc.name != f"{target.__name__}.{name}":
+                raise  # the submodule exists but failed to import
+        raise
 
 
 # Categories Python's default filters hide outside __main__. They mostly come from the
