@@ -91,3 +91,10 @@ under "Held for a person".
 - Resume (as root, from /home/user/portwright, Docker running — `portwright-start-docker` if not):
   `nohup setsid bash -c "bash /tmp/claude-0/run.sh; echo EXIT \$?" > /tmp/claude-0/run.log 2>&1 < /dev/null & disown`
   where /tmp/claude-0/run.sh is: `unset ANTHROPIC_API_KEY; exec as-porter env -u ANTHROPIC_API_KEY .venv/bin/python -m portwright.cli run --run-dir runs/sqlparse --lib sqlparse --module sqlparse --source target/src/sqlparse --package sqlparse --tests tests --url https://github.com/andialbrecht/sqlparse --auth subscription --wait --also-python 3.13 --dependents sqlparse`
+
+## Harden: timeouts and crashes in the long1 fix loop (20:15–22:15 UTC)
+
+- The differential gate timed out in harden (pytest exit -1), and the debuggers couldn't see why. I fixed the harness to name the check that was running (#133).
+- Rounds 3–5 then showed 3 "crashed" differences on unrelated inputs, which no debugger reproduced. Both workers were near their 1 GiB cap, because they keep every returned object for the whole run. I fixed the harness to give each check fresh workers (#134).
+- #134 restarted the workers for each of the regression replay's 3318 parametrized cases, which caused the 21:27 and 21:57 timeouts. The arbiter's rule calling those timeouts a port slowdown rests on that harness bug, not on the port. I fixed it by restarting only between check functions (#135).
+- No differences were approved or held by me in this stretch.

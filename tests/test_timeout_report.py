@@ -69,3 +69,25 @@ def test_each_check_gets_fresh_workers(tmp_path):
     run = run_checks(checks, side, side, max_examples=5)
     assert run.exit_status == 0, run.output
     assert run.stats["push"]["calls"] == 2
+
+
+def test_parametrized_cases_share_workers(tmp_path):
+    """Restarting the workers for each of a replay's thousands of cases timed the gate
+    out (#135), so a function's cases share them."""
+    library = tmp_path / "toy"
+    library.mkdir()
+    (library / "toy.py").write_text("kept = []\ndef push():\n    kept.append(1)\n    return len(kept)\n")
+    side = {"path": str(library), "module": "toy", "python": sys.executable}
+    checks = tmp_path / "checks"
+    checks.mkdir()
+    (checks / "test_toy.py").write_text(
+        "import pytest\n"
+        "from portwright.compare import same\n"
+        "@pytest.mark.parametrize('n', [1, 2, 3])\n"
+        "def test_cases(n):\n"
+        "    assert same('push') == {'t': 'int', 'v': str(n)}\n"
+        "def test_after():\n"
+        "    assert same('push') == {'t': 'int', 'v': '1'}\n"
+    )
+    run = run_checks(checks, side, side, max_examples=5)
+    assert run.exit_status == 0, run.output

@@ -68,9 +68,11 @@ def pytest_runtest_logfinish(nodeid, location) -> None:
 
 
 def pytest_runtest_teardown(item, nextitem) -> None:
-    # Fresh workers for each check, so the objects they keep don't pile up toward the
-    # memory cap over the whole run (#134).
-    if nextitem is not None:
+    # Fresh workers for each check function, so the objects they keep don't pile up
+    # toward the memory cap over the whole run (#134). Not between one function's
+    # parametrized cases: sqlparse's regression replay has 3318, and restarting both
+    # workers for each added about an hour, so the gate timed out (#135).
+    if nextitem is not None and getattr(nextitem, "function", None) is not getattr(item, "function", None):
         session_module.current().fresh_workers()
 
 
