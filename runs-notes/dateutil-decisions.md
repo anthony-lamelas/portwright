@@ -480,3 +480,10 @@ labelled #125 here and landing on main as #129).
   PyO3's PyErr::warn (the C warning API, no import). All other logic stays in Rust."
 - 16:02 UTC: `portwright-start-docker`, the saved command plus `--redo port` (continuing from c995b29),
   keepalive restarted, next fallback at 18:03.
+
+## Status, 18:03 UTC 2026-12-01: final_parity passed under D8
+- final_parity merged at ~16:34 (fix round 4 of this run), with the outside-TZPATH error raised in Rust;
+  main_integrity still passes, so no `warnings` import was added. No difference was approved.
+- Harden: cycle 1 found 4 holdout failures (5057/5061), fixed by session 75. Cycle 2's long differential
+  found 29, then 24 kinds of difference, fixed over sessions 76–78. At 17:41 main passes the differential
+  (435,657 calls), upstream 4352/4352 and holdout 5061/5061; fuzz passes (9 targets). 78 sessions, ~$37.96.
