@@ -195,8 +195,10 @@ def command_approve(options) -> int:
         print("Accepted the domain review's findings. Run again with --redo checks.")
         return 0
     if options.value is None:
-        sys.exit("approve needs a difference signature, --crate NAME, or --domain")
-    key = "approved_crates" if options.crate else "approved_differences"
+        sys.exit("approve needs a difference signature, --crate NAME, --python-import MODULE, or --domain")
+    if options.crate and options.python_import:
+        sys.exit("approve takes --crate or --python-import, not both")
+    key = "approved_crates" if options.crate else "approved_imports" if options.python_import else "approved_differences"
     if options.remove:
         # One signature covers every difference first seen at its path (open item AC), so
         # a person may find an approval broader than they meant and take it back.
@@ -317,6 +319,8 @@ def main(argv=None) -> int:
     approve = commands.add_parser("approve", help="approve a difference signature or a crate")
     approve.add_argument("--run-dir", required=True)
     approve.add_argument("--crate", action="store_true")
+    approve.add_argument("--python-import", action="store_true",
+                         help="let the bindings import this Python module, for a library whose public API is built on it")
     approve.add_argument("--domain", action="store_true", help="accept the shim domain review's findings")
     approve.add_argument("--remove", action="store_true", help="withdraw an approved difference (or, with --crate, crate)")
     approve.add_argument("value", nargs="?")

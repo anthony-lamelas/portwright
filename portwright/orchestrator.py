@@ -289,6 +289,7 @@ class Porter:
             locked=locked, shared=state["shared"],
             approved_differences=state["approved_differences"],
             approved_crates=state["approved_crates"],
+            approved_imports=state.get("approved_imports", []),
             strict_bindings=self.config.strict_bindings,
             strict_pyo3=self.config.strict_pyo3,
         )
@@ -323,7 +324,8 @@ class Porter:
             "api": self.api if (self.paths.public / "manifest.json").exists() else [],
             "apis": apis, "coverage_minimum": self.config.coverage_minimum,
             "approved_differences": state["approved_differences"],
-            "approved_crates": state["approved_crates"], "shared": state["shared"],
+            "approved_crates": state["approved_crates"], "approved_imports": state.get("approved_imports", []),
+            "shared": state["shared"],
             "strict_bindings": self.config.strict_bindings,
             "strict_pyo3": self.config.strict_pyo3,
         }
@@ -1049,6 +1051,8 @@ class Porter:
         differences and crates, and which files are frozen."""
         state = self.run_state.read()
         basis = {key: state.get(key) for key in ("approved_differences", "approved_crates", "shared")}
+        if state.get("approved_imports"):  # only when set, so older runs keep their fingerprint
+            basis["approved_imports"] = state["approved_imports"]
         return hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()[:16]
 
     def _merge_task(self, task_id: str, workspace: Path, seed: int) -> MergeResult:
