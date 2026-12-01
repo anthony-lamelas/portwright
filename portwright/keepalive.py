@@ -85,8 +85,8 @@ def pause(run_dir: Path) -> str:
     """
     control = _control(run_dir)
     control.mkdir(parents=True, exist_ok=True)
+    state, _ = status(run_dir)  # before the marker, which makes every run read as paused
     (control / PAUSED).write_text(json.dumps({"at": time.time()}))
-    state, _ = status(run_dir)
     if state != "running":
         return f"marked paused; the run wasn't running ({state})"
     pid = int(json.loads((control / PID).read_text())["pid"])
@@ -162,7 +162,7 @@ def keep_alive(run_dir: Path, *, minutes: float = 110, interval: float = 60, wra
     Returns 0 while the run is still going when time is up, the run's own exit code once
     it ends on purpose, 5 if relaunches keep dying at once, and 6 if there is no run.
     """
-    deadline = time.time() + minutes * 60
+    deadline = time.time() + minutes * 60 if minutes > 0 else float("inf")  # 0: no time limit
     quick_deaths, relaunched_at = 0, None
     while True:
         state, code = status(run_dir)
@@ -192,3 +192,36 @@ def keep_alive(run_dir: Path, *, minutes: float = 110, interval: float = 60, wra
             say("the run is still going; run keepalive again to keep watching")
             return 0
         time.sleep(interval)
+
+
+def summary(run_dir: Path, phases: list[str], *, lines: int = 6) -> str:
+    """A short report on a run for a check-in, instead of reading its logs (#124).
+
+    Supervising sessions read long logs at every check-in, and that reading was most of
+    what supervising a run cost. This is what a check-in needs: whether the run is
+    alive, where it is, what it last did and what waits for a person.
+    """
+    import re
+
+    control = _control(run_dir)
+    try:
+        state = json.loads((control / "run.json").read_text())
+    except (OSError, ValueError):
+        return f"{run_dir}: no run state"
+    alive, code = status(run_dir)
+    done = state.get("phases_done", [])
+    current = next((phase for phase in phases if phase not in done), "finished")
+    cost = sum(role.get("estimated_api_cost_usd", 0) for role in state.get("usage", {}).values())
+    report = [
+        f"run: {alive}" + (f" (exit {code})" if code is not None else ""),
+        f"phase: {current}" + (f"; stopped: {str(state['stopped'])[:300]}" if state.get("stopped") else ""),
+        f"sessions: {state.get('sessions', 0)}, ~${cost:.2f} API-equivalent",
+    ]
+    held = control / "held.md"
+    if held.exists() and held.read_text(encoding="utf-8").strip():
+        report.append(f"held for a person: {len(held.read_text(encoding='utf-8').strip().splitlines())}")
+    log = control / "progress.log"
+    if log.exists():
+        tail = log.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]
+        report += ["last:"] + [re.sub(r"sk-ant-[A-Za-z0-9_-]+", "[redacted]", line)[:240] for line in tail]
+    return "\n".join(report)

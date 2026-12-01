@@ -142,3 +142,21 @@ def test_pause_stops_a_running_run(tmp_path):
     finally:
         fake.kill()
     assert keepalive.status(tmp_path) == ("paused", None)
+
+
+def test_status_is_a_short_report_for_a_check_in(tmp_path):
+    """#124: check-ins read long logs, which was most of what supervising a run cost."""
+    run_dir = _died_run(tmp_path)
+    control = run_dir / "control"
+    control.joinpath("run.json").write_text(json.dumps({
+        "phases_done": ["intake", "checks"], "stopped": None, "sessions": 12,
+        "usage": {"porter": {"estimated_api_cost_usd": 3.5}, "debugger": {"estimated_api_cost_usd": 1.25}},
+    }))
+    control.joinpath("held.md").write_text("- [final_parity] f: a different result\n")
+    control.joinpath("progress.log").write_text("".join(f"12:00:0{i} line {i}\n" for i in range(9)) + "12:01:00 token sk-ant-abc123\n")
+    report = keepalive.summary(run_dir, ["intake", "checks", "design", "port"], lines=3)
+    lines = report.splitlines()
+    assert lines[0] == "run: died" and lines[1] == "phase: design"
+    assert lines[2] == "sessions: 12, ~$4.75 API-equivalent"
+    assert "held for a person: 1" in report
+    assert "line 8" in report and "line 5" not in report and "sk-ant-" not in report
