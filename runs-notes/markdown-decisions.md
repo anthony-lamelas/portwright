@@ -81,3 +81,11 @@ Command: `portwright.cli decide --run-dir runs/markdown "Approved Python imports
 - At 00:52 the run died without an exit record, so keepalive relaunched it on its own. Round 2's gates hadn't finished, so the round restarted (session 7).
 - At 01:55 the container shut down gracefully and the run recorded exit 143 (SIGTERM). Keepalive then treated it as a deliberate pause and wouldn't relaunch.
 - **Decision:** relaunched by hand with `as-porter /home/user/run-markdown.sh` (no `--redo`), started keepalive again, and reported the gap to the parent session, which owns keepalive (#116). Rejected alternative: changing keepalive myself, since it's another session's shared harness code.
+
+### 10. Checks passed; util_serializers took five attempts (2026-12-01 08:31–14:36 UTC)
+- **Checks round 2 passed:** self_comparison, coverage 97.3%, canaries 133/149 (89%). Design took sessions 9–10.
+- **util_serializers:** the gate rejected a1–a4 and merged a5 at 14:35 (79% of the new Rust lines run). Two harness limits caused most of the retries:
+  - The worker guard refuses `import importlib.metadata`, even though it's approved for this run. Importing it makes `typing.ForwardRef` compile a `'<string>'`, and `typing.py` isn't on `_STRING_COMPILERS`. One refusal also poisons the worker's later calls.
+  - The port can't ship `entry_points.txt` because the wheel gate refuses it. So `util.get_installed_extensions` can't see the original's installed metadata.
+- **What a5 did:** it scans `sys.path` for dist-info entry points, and if it finds none it falls back to the 18 built-in entry points. This is a behavior difference on environment-dependent input, not on ordinary documented input. **Review it before publishing.**
+- **Decision:** didn't stop the run, since a5 was accepted. Rejected alternative: whitelisting `typing.py` in the guard. `ForwardRef` compiles arbitrary expressions, so whitelisting it would open an escape. The fix for the next stop is to pre-import `importlib.metadata` in the worker before the guard is installed, with a test.
