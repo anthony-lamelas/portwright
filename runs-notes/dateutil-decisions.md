@@ -467,5 +467,5 @@ planner $0.49, arbiter $0.34, domain_reviewer $0.28. This run cost ~$2.6.
 **Wall-clock time:** 32h36m for the first run, 2h13m for the second, 1h47m for this one (13:20–15:07,
 after a 2-minute pause for H6).
 
-**Harness bugs fixed on this branch:** H1–H6 (#112–#115, the heartbeat fix, and the package-root refresh,
+**Harness bugs fixed on this branch:** H1–H6 above (including #112–#115 and the package-root refresh,
 labelled #125 here and landing on main as #129).
