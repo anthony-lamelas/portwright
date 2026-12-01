@@ -20,6 +20,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -28,6 +29,9 @@ from pathlib import Path
 LAUNCH = "launch.json"
 PID = "run.pid"
 EXIT = "run_exit.json"
+PAUSED = "paused.json"
+# The exit code of a run stopped by SIGTERM (cli turns it into sys.exit(143)).
+SIGTERM_EXIT = 143
 # A relaunch that dies this fast, again and again, isn't a restart to recover from.
 QUICK_DEATH_SECONDS = 120
 MAX_QUICK_DEATHS = 3
@@ -63,13 +67,31 @@ def record_launch(run_dir: Path, argv: list[str]) -> None:
     (control / LAUNCH).write_text(json.dumps({"python": sys.executable, "args": args, "cwd": os.getcwd()}, indent=1))
     (control / PID).write_text(json.dumps({"pid": os.getpid(), "boot": boot_id(), "started": time.time()}))
     (control / EXIT).unlink(missing_ok=True)
+    (control / PAUSED).unlink(missing_ok=True)  # starting a run is the end of any pause
 
 
 def record_exit(run_dir: Path, code: int) -> None:
     """Called by ``run`` whenever it ends on purpose, so keepalive leaves it alone."""
     control = _control(run_dir)
     control.mkdir(parents=True, exist_ok=True)
-    (control / EXIT).write_text(json.dumps({"code": code, "pid": os.getpid(), "at": time.time()}))
+    (control / EXIT).write_text(json.dumps({"code": code, "pid": os.getpid(), "boot": boot_id(), "at": time.time()}))
+
+
+def pause(run_dir: Path) -> str:
+    """Pause a run so that keepalive never relaunches it, even after a restart (#123).
+
+    A container shutting down sends the run SIGTERM too, so SIGTERM alone can't mean a
+    person paused it. This records the pause first, then sends SIGTERM.
+    """
+    control = _control(run_dir)
+    control.mkdir(parents=True, exist_ok=True)
+    state, _ = status(run_dir)  # before the marker, which makes every run read as paused
+    (control / PAUSED).write_text(json.dumps({"at": time.time()}))
+    if state != "running":
+        return f"marked paused; the run wasn't running ({state})"
+    pid = int(json.loads((control / PID).read_text())["pid"])
+    os.kill(pid, signal.SIGTERM)
+    return f"marked paused and sent SIGTERM to pid {pid}"
 
 
 def _alive(pid: int) -> bool:
@@ -81,8 +103,15 @@ def _alive(pid: int) -> bool:
 
 
 def status(run_dir: Path) -> tuple[str, int | None]:
-    """("running", None), ("exited", code), ("died", None) or ("never", None)."""
+    """("running", None), ("exited", code), ("paused", None), ("died", None) or ("never", None).
+
+    A run SIGTERM stopped in an earlier boot died with its container, as a graceful
+    shutdown stops everything with SIGTERM; one stopped in this boot was stopped by
+    someone. A pause recorded by ``pause`` holds whatever the boot (#123).
+    """
     control = _control(run_dir)
+    if (control / PAUSED).exists():
+        return "paused", None
     try:
         record = json.loads((control / PID).read_text())
     except (OSError, ValueError):
@@ -92,7 +121,9 @@ def status(run_dir: Path) -> tuple[str, int | None]:
     except (OSError, ValueError):
         ended = None
     if ended and ended.get("pid") == record.get("pid"):
-        return "exited", ended.get("code")
+        shut_down = ended.get("code") == SIGTERM_EXIT and ended.get("boot") not in (None, boot_id())
+        if not shut_down:
+            return "exited", ended.get("code")
     if record.get("boot") == boot_id() and _alive(int(record.get("pid", -1))):
         return "running", None
     return "died", None
@@ -131,13 +162,16 @@ def keep_alive(run_dir: Path, *, minutes: float = 110, interval: float = 60, wra
     Returns 0 while the run is still going when time is up, the run's own exit code once
     it ends on purpose, 5 if relaunches keep dying at once, and 6 if there is no run.
     """
-    deadline = time.time() + minutes * 60
+    deadline = time.time() + minutes * 60 if minutes > 0 else float("inf")  # 0: no time limit
     quick_deaths, relaunched_at = 0, None
     while True:
         state, code = status(run_dir)
         if state == "exited":
             say(f"the run ended on purpose (exit {code}); not relaunching")
             return code if isinstance(code, int) else 0
+        if state == "paused":
+            say("the run was paused with portwright.cli pause; not relaunching")
+            return SIGTERM_EXIT
         if state == "never":
             say("this run dir has no recorded launch; start it with portwright.cli run first")
             return 6
@@ -158,3 +192,36 @@ def keep_alive(run_dir: Path, *, minutes: float = 110, interval: float = 60, wra
             say("the run is still going; run keepalive again to keep watching")
             return 0
         time.sleep(interval)
+
+
+def summary(run_dir: Path, phases: list[str], *, lines: int = 6) -> str:
+    """A short report on a run for a check-in, instead of reading its logs (#124).
+
+    Supervising sessions read long logs at every check-in, and that reading was most of
+    what supervising a run cost. This is what a check-in needs: whether the run is
+    alive, where it is, what it last did and what waits for a person.
+    """
+    import re
+
+    control = _control(run_dir)
+    try:
+        state = json.loads((control / "run.json").read_text())
+    except (OSError, ValueError):
+        return f"{run_dir}: no run state"
+    alive, code = status(run_dir)
+    done = state.get("phases_done", [])
+    current = next((phase for phase in phases if phase not in done), "finished")
+    cost = sum(role.get("estimated_api_cost_usd", 0) for role in state.get("usage", {}).values())
+    report = [
+        f"run: {alive}" + (f" (exit {code})" if code is not None else ""),
+        f"phase: {current}" + (f"; stopped: {str(state['stopped'])[:300]}" if state.get("stopped") else ""),
+        f"sessions: {state.get('sessions', 0)}, ~${cost:.2f} API-equivalent",
+    ]
+    held = control / "held.md"
+    if held.exists() and held.read_text(encoding="utf-8").strip():
+        report.append(f"held for a person: {len(held.read_text(encoding='utf-8').strip().splitlines())}")
+    log = control / "progress.log"
+    if log.exists():
+        tail = log.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]
+        report += ["last:"] + [re.sub(r"sk-ant-[A-Za-z0-9_-]+", "[redacted]", line)[:240] for line in tail]
+    return "\n".join(report)
