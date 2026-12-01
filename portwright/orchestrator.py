@@ -183,8 +183,13 @@ class Porter:
         relative = package_root_path(self.py_crate, self.config.module)
         root = port / relative
         text = pyproject.read_text(encoding="utf-8")
-        if root.is_file() and re.search(r"(?m)^python-source\s*=", text):
+        # A root from an older template is refreshed too: #122 changed the template, and
+        # dateutil's main kept #120's text, which the integrity gate then rejected on main
+        # and on every attempt merged into it (#125).
+        current = root.is_file() and root.read_text(encoding="utf-8", errors="replace") == package_root(self.config.module)
+        if current and re.search(r"(?m)^python-source\s*=", text):
             return
+        outdated = root.is_file()
         root.parent.mkdir(parents=True, exist_ok=True)
         root.write_text(package_root(self.config.module), encoding="utf-8")
         if not re.search(r"(?m)^python-source\s*=", text):
@@ -197,14 +202,14 @@ class Porter:
         identity = ["-c", "user.name=portwright", "-c", "user.email=portwright@users.noreply.github.com", "-c", "commit.gpgsign=false"]
         changed = [relative, pyproject.relative_to(port).as_posix()]
         subprocess.run(["git", *identity, "add", "--", *changed], cwd=port, check=True, capture_output=True)
-        subprocess.run(["git", *identity, "commit", "-qm", "Portwright: add the package root (#120)"], cwd=port,
-                       check=True, capture_output=True)
+        message = "Portwright: update the package root to the current template" if outdated else "Portwright: add the package root (#120)"
+        subprocess.run(["git", *identity, "commit", "-qm", message], cwd=port, check=True, capture_output=True)
         # A frozen pyproject keeps its freeze, at its new contents.
         frozen = {name: hashlib.sha256((port / name).read_bytes()).hexdigest()
                   for name in changed if name in self.run_state.read().get("shared", {})}
         if frozen:
             self.run_state.update(lambda d: d["shared"].update(frozen))
-        self._log(f"  added the harness's package root to the port ({relative})")
+        self._log(f"  {'updated' if outdated else 'added'} the harness's package root {'in' if outdated else 'to'} the port ({relative})")
 
     def redo_from(self, phase: str) -> None:
         """Forget that ``phase`` and every later phase ran, so the next run does them again."""

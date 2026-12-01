@@ -233,3 +233,26 @@ def test_lazy_names_arent_imported_with_the_package(tmp_path):
     site = _package(tmp_path, LAZY_NATIVE)
     seen = _run(site, "import json, sys, pkg\nprint(json.dumps(['pkg.zoneinfo' in sys.modules, pkg.pkg.loads, 'pkg.tz' in sys.modules]))")
     assert seen == [False, [], True]
+
+
+def test_a_resumed_run_updates_a_package_root_from_an_older_template(tmp_path):
+    """dateutil's main kept #120's root after #122 changed the template, so the integrity gate
+    rejected main and every attempt merged into it (#125)."""
+    from portwright.scaffold import init_repo
+    from test_orchestration_guards import make_porter
+
+    porter = make_porter(tmp_path)
+    write_scaffold(porter.paths.port, "toy", "toy", "MIT", "https://example.invalid", "abc")
+    root = porter.paths.port / package_root_path(porter.py_crate, "toy")
+    root.write_text("from .toy import *\n# an older template\n")
+    init_repo(porter.paths.port)
+    porter._log = lambda _: None
+    porter._adopt_package_root()
+    assert root.read_text() == package_root("toy")
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=porter.paths.port, capture_output=True, text=True).stdout
+    assert status == "", "committed on the port's main branch"
+    log = subprocess.run(["git", "log", "--oneline"], cwd=porter.paths.port, capture_output=True, text=True).stdout
+    assert "update the package root" in log
+    porter._adopt_package_root()  # a second resume changes nothing
+    log = subprocess.run(["git", "log", "--oneline"], cwd=porter.paths.port, capture_output=True, text=True).stdout
+    assert log.count("package root") == 1
