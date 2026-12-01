@@ -126,3 +126,13 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
   - Upstream tests: fail, 477 of 558, the same `test_lexer_instantiate_all`, `test_get_lexers` and `test_formatter_*` failures.
   - So e20e1e7 already failed those tests; round 3 didn't break lexer instantiation, and my local re-gate had looked only at the differential.
   - Resetting the carry to e20e1e7 still stands: its comparison is clean, and the debuggers are now working only on the upstream tests (session 87).
+
+### Decided by the user: no import widening (relayed by the coordinating session, 2026-12-01 about 13:17 UTC)
+
+- **Ruling:** do not approve `importlib.metadata`, `re` or `enum` (`approve --python-import`).
+  - `importlib.metadata` can load any installed distribution, the original included.
+  - `re` reaches `sys` through `enum`.
+- **Kept approved as harmless:**
+  - `plugin.iter_entry_points` returns an empty tuple instead of `EntryPoints`.
+  - `process_tokendef` flags are int 8 instead of `re.RegexFlag`.
+- This declines a widening and approves nothing new. The held integrity-gate import item (see the 08:30 entry above) is cleared.
