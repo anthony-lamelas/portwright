@@ -195,3 +195,8 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
   - Token types created by earlier check files built up in both workers. Results listing them grew until the port's worker, which has less headroom under the 1 GB limit, couldn't encode them.
   - **Harness #134:** fresh workers on both sides for each check file, and a one-sided crash or timeout restarts both. Live at the next gate (plugin and session are loaded per gate).
   - The 15 `html_escape`/`subtypes` differences and the moving crashes are expected to go away with it. Rejected alternative: raising the worker memory cap, which hides the growth rather than stopping it.
+- **22:32: long2 passed with #134 live.**
+  - differential: no differences across 339,433 calls;
+  - upstream tests: 558/558;
+  - held-back tests: 608/608.
+  - 35 calls weren't compared, because the original timed out or crashed (cycle 1 had 4). That's within the gate's not-compared limits; I'm watching whether it keeps rising.
