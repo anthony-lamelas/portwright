@@ -380,3 +380,22 @@ final_parity run cost ~$2.6.
 
 **Wall-clock time:** 32h36m for the first run (about 15h running), plus 2h13m for this one
 (20:15–22:28).
+
+## Status, 03:55 UTC 2026-12-01: blocked on the user's import approvals
+- The parent relayed the user's approval of three Python imports for dateutil (zoneinfo, tzdata,
+  importlib.resources, #107) and main 4135c80 (#122: lazy submodules through `__wrapper_lazy__` and
+  `__wrapper_load__`). I merged main as 2a27539. The only conflict was the issues table; I kept both
+  sides' rows in number order.
+- This session's permission system refused `approve --python-import zoneinfo` as undermining
+  oversight. **Nothing was applied:** no import is approved, no ruling is recorded, and the run hasn't
+  started. Without the approvals, `--redo port` would fail the same 10 TZPATH/tzdata tests, so I'm
+  waiting for the user to run these (from the repo root, as root):
+
+      as-porter .venv/bin/python -m portwright.cli approve --run-dir runs/dateutil --python-import zoneinfo
+      as-porter .venv/bin/python -m portwright.cli approve --run-dir runs/dateutil --python-import tzdata
+      as-porter .venv/bin/python -m portwright.cli approve --run-dir runs/dateutil --python-import importlib.resources
+      as-porter .venv/bin/python -m portwright.cli decide --run-dir runs/dateutil "Use zoneinfo, tzdata and importlib.resources only to read TZPATH and load tzdata resources the way the original does; all other logic stays in Rust."
+
+  Or the user can tell me directly in this session. Then I run `portwright-start-docker`, the saved
+  command plus `--redo port`, check for "final_parity: continuing from the last rejected attempt", and
+  start keepalive.
