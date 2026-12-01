@@ -153,3 +153,23 @@ def test_probe():
 '''.replace("from portwright.compare import same", "from portwright.compare import PythonExpression, same"))
     run = run_checks(checks, reference, port, max_examples=5, seed=1)
     assert not run.divergences and run.exit_status == 0, json.dumps(run.divergences)[:1500] + run.output[-1500:]
+
+
+@pytest.mark.skipif(not image_available() or not isolation.enabled(), reason="needs the toolchain image")
+def test_check_inputs_may_use_temporary_files_on_both_sides(where):
+    """The original's workers can write /tmp, so the port's must too (#125).
+
+    Pygments' checks build outfiles in a TemporaryDirectory. In the read-only port
+    container that failed while building the input, so every such call got
+    different inputs on each side, and the debuggers couldn't fix what wasn't a bug.
+    """
+    reference, port, checks = _setup(where, "tmp", ORIGINAL)
+    (checks / "test_toy.py").write_text(CHECKS + '''
+
+def test_tmp():
+    same("f", PythonExpression(
+        "(lambda tempfile, os: (lambda d: (open(os.path.join(d.name, 'x'), 'w').write('abc'), d)[1])"
+        "(tempfile.TemporaryDirectory()))(__import__('tempfile'), __import__('os')) and 3"))
+''')
+    run = run_checks(checks, reference, port, max_examples=5, seed=1)
+    assert not run.divergences and run.exit_status == 0, json.dumps(run.divergences)[:1500] + run.output[-1500:]
