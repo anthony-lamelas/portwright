@@ -107,7 +107,7 @@ Re-gating `refs/portwright/last-rejected` with `runs-logs/fix_gate.py` found 181
 
 With both fixes and this approval, the re-gate of the kept attempt shows no unapproved difference; integrity, Rust quality, license and build pass. Run relaunched.
 
-### final_parity: the resumed loop edited a passing attempt; harness #127 and #128 fixed (2026-12-01, about 12:47–13:20 UTC)
+### final_parity: the resumed loop edited a passing attempt; harness #127 and #128 fixed (2026-12-01, about 12:47–13:20 UTC; corrected 13:20)
 
 - After the 11:38 relaunch, `main` gated at 149 kinds. The loop continued from e20e1e7, but a debugger edited it before any gate ran, and three rounds were rejected:
   - Round 1 stopped on a harness `KeyError: 'handle'` (#128).
@@ -121,3 +121,8 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
 - **Decided by the agent:** reset `fix_carry.final_parity` in `control/run.json` and `refs/portwright/last-rejected` back to e20e1e7, the attempt whose re-gate showed no unapproved difference.
   - Reason: 8249308 fails upstream tests on ordinary lexer instantiation, so building on it would throw away a passing attempt.
   - Rejected alternative: leave the carry at 8249308 and let the debuggers repair their own regression, which costs rounds and puts a passing attempt at risk.
+- **Correction (13:20):** the relaunched loop gated e20e1e7 as it stood (#127). Results:
+  - Differential: passes with no difference across 109,035 calls.
+  - Upstream tests: fail, 477 of 558, the same `test_lexer_instantiate_all`, `test_get_lexers` and `test_formatter_*` failures.
+  - So e20e1e7 already failed those tests; round 3 didn't break lexer instantiation, and my local re-gate had looked only at the differential.
+  - Resetting the carry to e20e1e7 still stands: its comparison is clean, and the debuggers are now working only on the upstream tests (session 87).
