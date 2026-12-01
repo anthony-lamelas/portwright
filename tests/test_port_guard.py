@@ -212,3 +212,38 @@ def test_each_check_file_starts_with_fresh_workers(where):
         )
     run = run_checks(checks, reference, port, max_examples=5, seed=1)
     assert run.exit_status == 0 and not run.divergences, run.output[-2000:]
+GUARD_SCRIPT = '''
+import sys, marshal, _imp
+sys.path.insert(0, "/w")
+import worker
+data = marshal.dumps(compile("X = 1", "m", "exec"))
+allow, violations = worker.install_guard("/w")
+import importlib.machinery
+results = []
+for attempt in (lambda: _imp.get_frozen_object("zipimport", data), lambda: marshal.loads(data)):
+    try:
+        attempt()
+        results.append("allowed")
+    except (ImportError, PermissionError):
+        results.append("refused")
+print(" ".join(results))
+'''
+
+
+@pytest.mark.skipif(not image_available(), reason="needs the toolchain image's Python 3.13")
+def test_the_guard_lets_python_3_13_import_frozen_standard_modules():
+    """dateutil's Python 3.13 gate stopped at "Frozen object named 'importlib.machinery'
+    is invalid": 3.13 audits a frozen module's unmarshalling, which the guard refused."""
+    import subprocess
+
+    from portwright.toolchain import IMAGE
+
+    worker = REPO / "portwright" / "compare" / "worker.py"
+    for python in ("python3", "python3.13"):
+        done = subprocess.run(
+            ["docker", "run", "--rm", "--network", "none", "-v", f"{worker}:/w/worker.py:ro",
+             IMAGE, python, "-I", "-c", GUARD_SCRIPT],
+            capture_output=True, text=True, timeout=120,
+        )
+        assert done.returncode == 0, done.stderr[-2000:]
+        assert done.stdout.split() == ["refused", "refused"], (python, done.stdout)
