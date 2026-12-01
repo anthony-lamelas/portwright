@@ -217,6 +217,7 @@ def test_a_rejected_fix_reaches_the_next_debugger(workspaces, tmp_path):
         _flush_regressions=lambda: None, _port_mounts=lambda *_: {}, _log=lambda _: None,
         _gate_full=lambda *_: next(gate_results), _target=lambda name: tmp_path / "targets" / name,
         paths=SimpleNamespace(control=tmp_path / "control"),
+        _save_carry=lambda *_: None, _load_carry=lambda _: (None, ""),
     )
     stub._rounds_asking_a_person = lambda name, ignore=frozenset(): Porter._rounds_asking_a_person(stub, name, ignore)
     Porter._fix_until(stub, "x", lambda: next(verdicts), "Fix it.")
@@ -240,6 +241,10 @@ def fix_loop_stub(workspaces, tmp_path, agent, rounds=5):
     stub._signatures = Porter._signatures
     stub._arbitrate_requests = lambda *args: False  # the arbiter holds everything
     stub._arbitrate = lambda *args: []
+    from portwright.state import JsonStore
+    stub.run_state = JsonStore(tmp_path / "control" / "run.json", {"fix_carry": {}})
+    stub._save_carry = lambda name, revision, rejection: Porter._save_carry(stub, name, revision, rejection)
+    stub._load_carry = lambda name: Porter._load_carry(stub, name)
     return stub
 
 
@@ -280,6 +285,33 @@ def test_the_arbiter_answers_requests_so_the_fix_loop_goes_on(workspaces, tmp_pa
         Porter._fix_until(stub, "final_parity", lambda: SimpleNamespace(passed=False, for_agent=lambda: "fails"), "Fix it.")
     assert len(sessions) == 3, "answered requests don't stop the loop"
     assert len(answered) == 1 and "aho-corasick" in answered[0][0]
+
+
+def test_a_resumed_fix_loop_continues_from_its_last_rejected_attempt(workspaces, tmp_path):
+    """#121: dateutil's best final_parity attempt was rejected in the last round, and a resumed
+    run would have started its debuggers from main again."""
+    from portwright.orchestrator import RunStopped
+
+    starts = []
+
+    def agent(_role, task, prompt, _mounts):
+        path = workspaces.worktrees / task
+        starts.append((path / "a.txt").read_text() if (path / "a.txt").exists() else "")
+        (path / "a.txt").write_text(f"{starts[-1]}round {task}\n")
+        prompts.append(prompt)
+
+    prompts = []
+    stub = fix_loop_stub(workspaces, tmp_path, agent, rounds=2)
+    never = lambda: SimpleNamespace(passed=False, for_agent=lambda: "fails")  # noqa: E731
+    with pytest.raises(RunStopped):
+        Porter._fix_until(stub, "final_parity", never, "Fix it.")
+    saved = stub.run_state.read()["fix_carry"]["final_parity"]
+    assert saved["revision"] and "still failing" in saved["rejection"]
+    starts.clear()
+    with pytest.raises(RunStopped):
+        Porter._fix_until(stub, "final_parity", never, "Fix it.")  # the run resumed
+    assert "round fix-final_parity-2" in starts[0], "the first new round starts from the last rejected attempt"
+    assert "rejected that attempt" in prompts[-2]
 
 
 def test_requests_from_before_a_resume_dont_stop_the_loop_again(workspaces, tmp_path):
@@ -376,3 +408,19 @@ def test_a_merge_conflict_doesnt_use_up_an_attempt(tmp_path):
     assert board.claim("a", "w")
     board.finish("a", CONFLICT, "conflict in lib.rs")
     assert board.tasks()["a"]["status"] == BLOCKED, "endless races still stop"
+
+
+def test_commit_before_scaffold_never_reaches_an_enclosing_repository(tmp_path):
+    """A run that stops at intake has no port repository yet. Its report commit must not
+    land in a repository above it, such as the checkout the run directory lives in (#105)."""
+    outer = tmp_path / "outer"
+    port = outer / "runs" / "lib" / "port"
+    port.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(outer)], check=True)
+    (outer / "mine.txt").write_text("someone else's work\n")
+    (port / "CONFORMANCE.md").write_text("report\n")
+    workspaces = Workspaces(port, tmp_path / "worktrees")
+    assert workspaces.commit(port, "Add conformance report") is False
+    staged = subprocess.run(["git", "-C", str(outer), "status", "--porcelain"], capture_output=True, text=True).stdout
+    assert "A " not in staged
+    assert subprocess.run(["git", "-C", str(outer), "rev-parse", "HEAD"], capture_output=True).returncode != 0

@@ -195,8 +195,10 @@ def command_approve(options) -> int:
         print("Accepted the domain review's findings. Run again with --redo checks.")
         return 0
     if options.value is None:
-        sys.exit("approve needs a difference signature, --crate NAME, or --domain")
-    key = "approved_crates" if options.crate else "approved_differences"
+        sys.exit("approve needs a difference signature, --crate NAME, --python-import MODULE, or --domain")
+    if options.crate and options.python_import:
+        sys.exit("approve takes --crate or --python-import, not both")
+    key = "approved_crates" if options.crate else "approved_imports" if options.python_import else "approved_differences"
     if options.remove:
         # One signature covers every difference first seen at its path (open item AC), so
         # a person may find an approval broader than they meant and take it back.
@@ -310,6 +312,23 @@ def command_keepalive(options) -> int:
                                 wrap=shlex.split(options.wrap or ""), say=lambda text: print(text, flush=True))
 
 
+def command_status(options) -> int:
+    """A short report on a run, for a check-in (#124)."""
+    from portwright import keepalive
+    from portwright.orchestrator import PHASES
+
+    print(keepalive.summary(Path(options.run_dir), PHASES, lines=options.lines))
+    return 0
+
+
+def command_pause(options) -> int:
+    """Stop a run so that keepalive leaves it stopped, even across a restart (#123)."""
+    from portwright import keepalive
+
+    print(keepalive.pause(Path(options.run_dir)))
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="portwright", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -351,6 +370,8 @@ def main(argv=None) -> int:
     approve = commands.add_parser("approve", help="approve a difference signature or a crate")
     approve.add_argument("--run-dir", required=True)
     approve.add_argument("--crate", action="store_true")
+    approve.add_argument("--python-import", action="store_true",
+                         help="let the bindings import this Python module, for a library whose public API is built on it")
     approve.add_argument("--domain", action="store_true", help="accept the shim domain review's findings")
     approve.add_argument("--remove", action="store_true", help="withdraw an approved difference (or, with --crate, crate)")
     approve.add_argument("value", nargs="?")
@@ -373,10 +394,17 @@ def main(argv=None) -> int:
     keep = commands.add_parser("keepalive", help="relaunch a run that died in a container restart, for up to --minutes")
     keep.add_argument("--run-dir", required=True)
     keep.add_argument("--minutes", type=float, default=110,
-                      help="how long to watch (default 110, under a cloud session's 2-hour background limit)")
+                      help="how long to watch (default 110, under a cloud session's 2-hour background limit; 0 watches until the run ends)")
     keep.add_argument("--interval", type=float, default=60, help="seconds between checks")
     keep.add_argument("--wrap", help="command to run the relaunch through, such as as-porter (run keepalive as root then)")
     keep.set_defaults(handler=command_keepalive)
+    report = commands.add_parser("status", help="a short report on a run: alive, phase, cost, held items, last log lines")
+    report.add_argument("--run-dir", required=True)
+    report.add_argument("--lines", type=int, default=6)
+    report.set_defaults(handler=command_status)
+    pause = commands.add_parser("pause", help="stop a run so keepalive won't relaunch it, even after a restart")
+    pause.add_argument("--run-dir", required=True)
+    pause.set_defaults(handler=command_pause)
     options = parser.parse_args(argv)
     options.argv = list(argv) if argv is not None else sys.argv[1:]
     return options.handler(options)
