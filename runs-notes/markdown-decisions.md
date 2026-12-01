@@ -89,3 +89,17 @@ Command: `portwright.cli decide --run-dir runs/markdown "Approved Python imports
   - The port can't ship `entry_points.txt` because the wheel gate refuses it. So `util.get_installed_extensions` can't see the original's installed metadata.
 - **What a5 did:** it scans `sys.path` for dist-info entry points, and if it finds none it falls back to the 18 built-in entry points. This is a behavior difference on environment-dependent input, not on ordinary documented input. **Review it before publishing.**
 - **Decision:** didn't stop the run, since a5 was accepted. Rejected alternative: whitelisting `typing.py` in the guard. `ForwardRef` compiles arbitrary expressions, so whitelisting it would open an escape. The fix for the next stop is to pre-import `importlib.metadata` in the worker before the guard is installed, with a test.
+
+### 11. core_markdown blocked; harness fixes #130 and #131; deferred judging (2026-12-01 17:28–18:00 UTC)
+- **Stop:** at 17:28 the run stopped with "tasks not finished": `core_markdown` was blocked after 5 attempts, and 11 later tasks were still pending. Every attempt was rejected on the same 260+ kinds of difference in `markdown()` / `Markdown(...)` / `convert`. The debuggers (a3–a5) all found the cause outside the task: the block, inline, HTML parser and extension tasks are still stubs, and those tasks depend on `core_markdown`. No order of tasks could pass.
+- **Merged main** (98ad94e), as the coordinating session asked once the run wasn't running. Main's #120–#124 and #129 came in. I kept both sides of the conflicts: README took main's text, and harness-issues kept #117–#119 alongside main's rows.
+- **Harness fixes (c975c9f), with tests in `tests/test_deferred_judging.py`:**
+  - #130: the worker imports `importlib.metadata` before adding its guard. `typing.py` stays off the allowed list.
+  - #131: a plan's `judge_later` field, and `portwright.cli defer`, let a task's gate leave out APIs that run later tasks' code until those tasks merge. Final parity still compares everything.
+- **Decision:** `as-porter .venv/bin/python -m portwright.cli defer --run-dir runs/markdown --task core_markdown --until ext_extra,ext_toc --reason "..."` covering 16 APIs: `markdown`, `markdownFromFile`, `Markdown`, `Markdown.{convert, convertFile, build_extension, build_parser, registerExtension, registerExtensions, reset, set_output_format, is_block_level}`, `test_tools.TestCase.assertMarkdownRenders`, `test_tools.LegacyTestCase`, `test_tools.LegacyTestMeta` and `Extension.extendMarkdown`. `core_markdown` is back to pending with fresh attempts, and its a5 work is gated again first.
+  - **Why:** these APIs convert documents or load extensions by name, so they can't match until the parsers and extensions exist. `ext_extra` merges only after every other extension and parser task except `ext_toc`, so waiting for those two covers all of them.
+  - **Rejected alternatives:**
+    - `--redo design`: it would re-plan over a board that already has a merged task, and the stub crates are already on main.
+    - Editing `board.json` by hand: there'd be no record and no test.
+    - Waiting only for blocks, inline and html_parser: `Markdown(extensions=[...])` also needs the extension tasks, so the gate would still fail.
+- **Risk:** the last of `ext_extra` / `ext_toc` to merge will see every difference in these 16 APIs at once. Final parity is the backstop.
