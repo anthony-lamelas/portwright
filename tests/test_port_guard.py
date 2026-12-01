@@ -196,3 +196,19 @@ def test_seven_then_more():
     run = run_checks(checks, reference, port, max_examples=5, seed=1)
     examples = [entry["example"] for entry in run.divergences.values()]
     assert any("panicked at src/lib.rs:1:1: boom 7" in text for text in examples), json.dumps(run.divergences)[:2000]
+
+
+def test_each_check_file_starts_with_fresh_workers(where):
+    """#134: state built by one check file reached the next, until results listing it
+    grew past what the port's worker could encode."""
+    stateful = "calls = [0]\ndef bump():\n    calls[0] += 1\n    return calls[0]\n"
+    reference, port, checks = _setup(where, "fresh", stateful)
+    (Path(reference["path"]) / "toy" / "__init__.py").write_text(stateful)
+    for name in ("test_a.py", "test_b.py"):
+        (checks / name).write_text(
+            "from portwright.compare import same\n\n"
+            "def test_first():\n    assert same('bump') == {'t': 'int', 'v': '1'}\n\n"
+            "def test_second():\n    assert same('bump') == {'t': 'int', 'v': '2'}\n"
+        )
+    run = run_checks(checks, reference, port, max_examples=5, seed=1)
+    assert run.exit_status == 0 and not run.divergences, run.output[-2000:]

@@ -165,9 +165,12 @@ class Worker:
         line, self._buffer = self._buffer.split(b"\n", 1)
         return line
 
-    def request(self, message: dict) -> dict:
+    def ensure_started(self) -> None:
         if self.process is None or self.process.poll() is not None:
             self.start()
+
+    def request(self, message: dict) -> dict:
+        self.ensure_started()
         try:
             self.process.stdin.write(json.dumps(message).encode() + b"\n")
             self.process.stdin.flush()
@@ -420,6 +423,10 @@ class Session:
         self.reference.close()
         self.candidate.close()
 
+    def restart(self) -> None:
+        """Stop both workers; each starts again, fresh, at its next request."""
+        self.close()
+
     def same(self, target: str, /, *args, **kwargs):
         """Call ``target`` on both sides and raise Divergence if they differ."""
         return self._call(target, {"op": "call", "path": target}, (None, None), args, kwargs)
@@ -450,10 +457,22 @@ class Session:
         return message
 
     def _call(self, api, base, handles, args, kwargs, *, probe=False):
+        # A worker stopped on purpose (#134) starts now, so its new generation counts as
+        # this call's: otherwise the call's own answer was dropped as from a dead worker.
+        self.reference.ensure_started()
+        self.candidate.ensure_started()
         reference_generation = self.reference.generation
         candidate_generation = self.candidate.generation
         left = self.reference.request(self._build(base, handles, 0, args, kwargs))
         right = self.candidate.request(self._build(base, handles, 1, args, kwargs))
+        # A worker that crashed or timed out starts afresh, so stop the other one too:
+        # with one side's history lost, later calls that read state the library keeps
+        # (pygments' Token.subtypes) differed for no fault of the port (#134).
+        dead = ("crashed", "timeout")
+        if left.get("kind") in dead and right.get("kind") not in dead:
+            self.candidate.close()
+        elif right.get("kind") in dead and left.get("kind") not in dead:
+            self.reference.close()
         if not probe:
             # Probes stay out of the stats: an original that can't be pickled would
             # otherwise count as an API that rarely returns.

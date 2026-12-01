@@ -367,3 +367,13 @@ def test_saved_regressions_drop_probe_labels(tmp_path):
     (tmp_path / "regressions.json").write_text(json.dumps([plain, {"target": "Filter [round trip]", "args": [], "kwargs": {}}]))
     add_regressions(tmp_path, {"x": {"input": {"target": "Lexer [subclass]", "args": [], "kwargs": {}}}})
     assert json.loads((tmp_path / "regressions.json").read_text()) == [plain]
+
+
+def test_a_crash_on_one_side_restarts_both_workers(compare):
+    """#134: only the crashed side restarted, so state the library keeps differed after."""
+    body = "calls = [0]\ndef bump():\n    calls[0] += 1\n    return calls[0]\n"
+    session = compare(body + "def f(): return 1", body + "import os\ndef f(): os._exit(7)")
+    assert session.same("bump") == {"t": "int", "v": "1"}
+    with pytest.raises(Divergence, match="crashed"):
+        session.same("f")
+    assert session.same("bump") == {"t": "int", "v": "1"}, "both sides start again from scratch"

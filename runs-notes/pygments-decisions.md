@@ -190,4 +190,8 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
   - No OOM events in Docker. The port's memory stays near 61 MB, so it isn't a leak against the 1 GB worker limit.
 - **Fixed in the harness (#133):** a worker that dies in the port's container now reports its exit code and last stderr (panic message or faulthandler traceback), and that text lands in the difference's example. It's live at the next gate without a restart: worker_host.py, worker.py and session.py are all mounted per gate.
 - **Not approved:** a crash is never approvable. The fix loop continues with the crash detail now visible to the debuggers.
-- **Open (candidate harness item):** a crash on one side should restart both workers, so later state-dependent calls (`Token.subtypes`) don't differ just because one side's history was lost.
+- **Open (candidate harness item):** a crash on one side should restart both workers, so later state-dependent calls (`Token.subtypes`) don't differ just because one side's history was lost. Done in #134 below.
+- **21:42, with #133 live:** the crash detail showed `MemoryError` in `worker.py`'s own `reply()` (`json.dumps`), not a fault in the port.
+  - Token types created by earlier check files built up in both workers. Results listing them grew until the port's worker, which has less headroom under the 1 GB limit, couldn't encode them.
+  - **Harness #134:** fresh workers on both sides for each check file, and a one-sided crash or timeout restarts both. Live at the next gate (plugin and session are loaded per gate).
+  - The 15 `html_escape`/`subtypes` differences and the moving crashes are expected to go away with it. Rejected alternative: raising the worker memory cap, which hides the growth rather than stopping it.
