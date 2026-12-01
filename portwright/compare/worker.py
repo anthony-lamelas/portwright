@@ -798,6 +798,11 @@ def main() -> int:
     # Keep the real stdout for protocol messages. Anything writing to file
     # descriptor 1 afterward, such as native code, can't corrupt the protocol.
     protocol = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
+    # A segfault or abort in native code then leaves a traceback on stderr, which a
+    # worker host passes on with the crash (#133).
+    import faulthandler
+
+    faulthandler.enable()
     os.dup2(2, 1)
     sys.path.insert(0, options.path)
     _limit_memory()

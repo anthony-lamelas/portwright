@@ -17,11 +17,13 @@ Standalone and standard library only, like ``worker.py``.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import select
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 
 WORKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker.py")
@@ -32,21 +34,46 @@ def environment() -> dict[str, str]:
     return {**keep, "PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/nonexistent", "LC_ALL": "C.UTF-8"}
 
 
+# How much of a dead worker's last output reaches the comparison.
+CRASH_DETAIL_CHARS = 2000
+
+
 def serve(connection: socket.socket, module: str, path: str) -> None:
-    with connection:
+    with connection, tempfile.TemporaryFile() as errors:
         process = subprocess.Popen(
             [sys.executable, "-I", WORKER, "--module", module, "--path", path, "--guard"],
-            stdin=connection.fileno(), stdout=connection.fileno(), stderr=subprocess.DEVNULL,
+            stdin=connection.fileno(), stdout=connection.fileno(), stderr=errors,
             cwd=path, env=environment(),
         )
         watch = select.poll()
         # POLLRDHUP reports the other end hanging up without taking the worker's input.
         watch.register(connection.fileno(), select.POLLRDHUP | select.POLLHUP | select.POLLERR)
+        hung_up = False
         while process.poll() is None:
             if watch.poll(200):
                 process.kill()
+                hung_up = True
                 break
         process.wait()
+        if not hung_up:
+            report_crash(connection, process.returncode, errors)
+
+
+def report_crash(connection: socket.socket, returncode: int, errors) -> None:
+    """Answer the pending request for a worker that died on its own.
+
+    Only "crashed" reached the comparison before, so pygments' debuggers chased crashes
+    whose panic message nobody could see (#133). The last of the worker's stderr
+    (a Rust panic, a faulthandler traceback) goes with it.
+    """
+    errors.seek(0, os.SEEK_END)
+    errors.seek(max(0, errors.tell() - 4 * CRASH_DETAIL_CHARS))
+    detail = errors.read().decode("utf-8", "replace")[-CRASH_DETAIL_CHARS:]
+    message = {"kind": "crashed", "returncode": returncode, "detail": detail}
+    try:
+        connection.sendall(json.dumps(message).encode() + b"\n")
+    except OSError:
+        pass  # the comparison already hung up
 
 
 def main(argv: list[str] | None = None) -> int:

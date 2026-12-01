@@ -177,3 +177,17 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
   - A discarded strengthening fails no gate: mutation already passed at 69%, and cycle 3 runs mutation again.
   - The fix takes effect at the next restart or run, and its stale cases are pruned there.
   - Rejected alternative: pause now and relaunch. That gets cycle 2's strengthening back, at the cost of about two hours.
+
+### harden cycle 2: intermittent port-worker crashes, harness #133 (2026-12-01 18:32–21:30 UTC)
+
+- `long2` main gates: 53 kinds, then 667, 55 and 16.
+  - Nearly all are calls in `test_util_misc.py` where the port's worker crashed and the original raised or returned, with inputs that differed.
+  - The function hit changed every round. The 16 at 21:08 were 1 crash (`StyleMeta.list_styles`) plus 15 `subtypes` lists that differ only because the port's worker had restarted.
+- What I ruled out:
+  - The calls don't crash alone: called directly, through the comparison containers, or in `test_util_misc.py` with long2's seed.
+  - The 26,239 regression replays followed by util_misc are clean.
+  - Two full-suite reruns: one errored in util_misc, one was clean.
+  - No OOM events in Docker. The port's memory stays near 61 MB, so it isn't a leak against the 1 GB worker limit.
+- **Fixed in the harness (#133):** a worker that dies in the port's container now reports its exit code and last stderr (panic message or faulthandler traceback), and that text lands in the difference's example. It's live at the next gate without a restart: worker_host.py, worker.py and session.py are all mounted per gate.
+- **Not approved:** a crash is never approvable. The fix loop continues with the crash detail now visible to the debuggers.
+- **Open (candidate harness item):** a crash on one side should restart both workers, so later state-dependent calls (`Token.subtypes`) don't differ just because one side's history was lost.

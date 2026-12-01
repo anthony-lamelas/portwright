@@ -173,3 +173,26 @@ def test_tmp():
 ''')
     run = run_checks(checks, reference, port, max_examples=5, seed=1)
     assert not run.divergences and run.exit_status == 0, json.dumps(run.divergences)[:1500] + run.output[-1500:]
+
+
+def test_a_port_worker_that_dies_reports_its_last_output(where):
+    """#133: through the port's container a crash arrived as a bare "crashed", so
+    pygments' debuggers chased crashes whose panic message nobody saw."""
+    reference, port, checks = _setup(where, "crash", '''
+        import os, sys
+        def f(x):
+            if x == 7:
+                sys.stderr.write("thread 'main' panicked at src/lib.rs:1:1: boom 7\\n")
+                sys.stderr.flush()
+                os.abort()
+            return x * 2 + 1
+    ''')
+    (checks / "test_toy.py").write_text(CHECKS + '''
+
+def test_seven_then_more():
+    same("f", 7)
+    same("f", 8)
+''')
+    run = run_checks(checks, reference, port, max_examples=5, seed=1)
+    examples = [entry["example"] for entry in run.divergences.values()]
+    assert any("panicked at src/lib.rs:1:1: boom 7" in text for text in examples), json.dumps(run.divergences)[:2000]

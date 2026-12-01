@@ -175,7 +175,10 @@ class Worker:
             return self._dead()
         line = self._read_line(self.timeout)
         if line is not None:
-            return json.loads(line)
+            answer = json.loads(line)
+            if answer.get("kind") == "crashed":
+                self._kill()  # a worker host's report: the worker is gone (#133)
+            return answer
         # A closed pipe means the process died, even if the OS hasn't marked it as
         # exited yet. Checking the process state here would misreport crashes as hangs.
         if self._closed:
@@ -592,6 +595,9 @@ class Session:
             f"  reference: {_short(reference_value)}\n"
             f"  candidate: {_short(candidate_value)}"
         )
+        for side, outcome in (("reference", left), ("candidate", right)):
+            if outcome.get("kind") == "crashed" and outcome.get("detail"):
+                message += f"\n  {side}'s last output before crashing:\n{outcome['detail'][-1500:]}"
         entry["example"] = message  # Hypothesis tries the simplest failing input last
         if probe:
             # "Filter [round trip]" names no API, so it can't be replayed alone. Saved as a
