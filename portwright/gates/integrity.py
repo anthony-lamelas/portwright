@@ -12,7 +12,7 @@ from pathlib import Path
 from portwright.gates import GateResult
 from portwright.gates.rust_source import RustFile, call_args, literal, read_rust
 from portwright.gates.strict_bindings import bindings_problems, feature_problems, macro_problems
-from portwright.scaffold import SUBMODULES_FILE, SUBMODULES_RS
+from portwright.scaffold import PACKAGE_ROOT_DIR, SUBMODULES_FILE, SUBMODULES_RS, package_root
 
 # Common building blocks: maintained, widely used, permissively licensed, and none of
 # them a Rust version of a library we port. Anything else needs an approved request,
@@ -63,7 +63,7 @@ _TOP_LEVEL_SKIP = {"target"}
 _SKIP = {".git"}
 # Keys a port's pyproject.toml may set under [tool.maturin]. Others, such as
 # python-source, include or data, would pack Python into the wheel.
-_MATURIN_KEYS = {"module-name"}
+_MATURIN_KEYS = {"module-name", "python-source"}
 # Lines in the __init__.py maturin generates for a crate with no Python source.
 _MATURIN_INIT = 'from .{0} import *\n\n__doc__ = {0}.__doc__\nif hasattr({0}, "__all__"):\n    __all__ = {0}.__all__'
 
@@ -273,9 +273,39 @@ def _pyproject_problems(workspace: Path, module: str, bindings_dir: str | None) 
             problems.append(f"{relative}: [tool.maturin] {key} isn't allowed; the wheel may only hold the compiled module")
         if "module-name" in settings and settings["module-name"] != module:
             problems.append(f"{relative}: [tool.maturin] module-name must be {module}")
+        if "python-source" in settings:
+            if settings["python-source"] != PACKAGE_ROOT_DIR:
+                problems.append(f"{relative}: [tool.maturin] python-source must be {PACKAGE_ROOT_DIR!r}, "
+                                "which holds only the harness's package root")
+            else:
+                problems += _package_root_problems(workspace, path.parent / PACKAGE_ROOT_DIR, module)
     if bindings_dir and (workspace / bindings_dir / "Cargo.toml").is_file() and not (workspace / bindings_dir / "pyproject.toml").is_file():
         problems.append(f"{bindings_dir}/pyproject.toml is missing; restore the scaffold's")
     return problems
+
+
+def _package_root_problems(workspace: Path, folder: Path, module: str) -> list[str]:
+    """maturin packs everything under python-source, so it may hold only the package root
+    the harness wrote, unchanged (open item AD, #120)."""
+    problems = []
+    root = folder / module / "__init__.py"
+    for path in sorted(folder.rglob("*")) if folder.is_dir() else ():
+        if path.is_dir() or "__pycache__" in path.parts:
+            continue
+        if path != root:
+            problems.append(f"{path.relative_to(workspace)}: {PACKAGE_ROOT_DIR}/ may only hold {module}/__init__.py, "
+                            "which maturin packs into the wheel")
+    if not root.is_file():
+        problems.append(f"{root.relative_to(workspace)} is missing; restore the scaffold's")
+    elif root.read_text(encoding="utf-8", errors="replace") != package_root(module):
+        problems.append(f"{root.relative_to(workspace)}: the package root is written by Portwright; restore it unchanged")
+    return problems
+
+
+def _is_package_root(path: Path, workspace: Path, module: str) -> bool:
+    """The harness's package root at <crate>/python/<module>/__init__.py, checked with its pyproject."""
+    parts = path.relative_to(workspace).parts
+    return len(parts) >= 3 and parts[-3:] == (PACKAGE_ROOT_DIR, module, "__init__.py")
 
 
 def _include_targets(workspace: Path, path: Path, file: RustFile, problems: list[str]) -> list[Path]:
@@ -409,6 +439,11 @@ def integrity_gate(
     if strict_pyo3:
         problems += _strict_pyo3_problems(workspace)
     for path in _files(workspace, ".py"):
+        if _is_package_root(path, workspace, module):
+            # Its text and its folder are checked with the pyproject.toml that packs it.
+            if not (path.parent.parent.parent / "pyproject.toml").is_file():
+                problems.append(f"{path.relative_to(workspace)}: a package root outside the bindings crate")
+            continue
         problems.append(f"{path.relative_to(workspace)}: Python source isn't allowed in a port")
     for path in _walk(workspace):
         if path.parent.name == ".cargo" and path.name in ("config", "config.toml"):
@@ -595,7 +630,8 @@ def site_problems(site: str | Path, module: str) -> list[str]:
         allowed = False
         if len(parts) == 2 and parts[0] == module:
             if name == "__init__.py":
-                allowed = _is_maturin_reexport(path.read_text(encoding="utf-8", errors="replace"), module)
+                text = path.read_text(encoding="utf-8", errors="replace")
+                allowed = _is_maturin_reexport(text, module) or text == package_root(module)
             elif re.fullmatch(rf"{re.escape(module)}\.(?:cpython-[\w-]+|abi3)\.so", name):
                 allowed = True
                 extensions += 1
