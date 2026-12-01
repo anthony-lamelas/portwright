@@ -386,6 +386,10 @@ def missing_modules(outcome, package: str) -> set[str]:
     return found
 
 
+# Labels the comparison gives its own probes of a matched call's class and result.
+PROBE_SUFFIXES = (" [subclass]", " [round trip]")
+
+
 class Session:
     """Compares two versions call by call, and counts what each API really did."""
 
@@ -465,7 +469,7 @@ class Session:
             # The port ran code no port may run. Never approvable, whatever the original did.
             difference = (f"refused: {'; '.join(right.get('refused', []))[:300]}", "", "refused")
         if difference:
-            self._record_divergence(api, args, kwargs, left, right, difference)
+            self._record_divergence(api, args, kwargs, left, right, difference, probe=probe)
         elif base.get("op") == "call" and left.get("kind") == right.get("kind") == "returned":
             self._probe(api, base, handles, args, kwargs, left, right)
         if not difference and not probe and base.get("op") == "call" and handles == (None, None) \
@@ -562,7 +566,7 @@ class Session:
         elif kind in ("timeout", "crashed"):
             counts[kind] += 1
 
-    def _record_divergence(self, api, args, kwargs, left, right, difference) -> None:
+    def _record_divergence(self, api, args, kwargs, left, right, difference, probe=False) -> None:
         where, reference_value, candidate_value = difference
         shown_args = ", ".join([*map(ascii, args), *(f"{k}={v!a}" for k, v in kwargs.items())])
         # Calls with Python expressions get their own signature, so approving one
@@ -589,20 +593,31 @@ class Session:
             f"  candidate: {_short(candidate_value)}"
         )
         entry["example"] = message  # Hypothesis tries the simplest failing input last
-        try:
-            entry["input"] = {
-                "target": api,
-                "args": [wire.encode(item) for item in args],
-                "kwargs": {key: wire.encode(item) for key, item in kwargs.items()},
-            }
-        except TypeError:
-            entry.pop("input", None)  # calls on stored objects can't be replayed alone
+        if probe:
+            # "Filter [round trip]" names no API, so it can't be replayed alone. Saved as a
+            # regression, its replay failed in the original too, and the self-comparison
+            # rejected every later strengthening for APIs that rarely return (#132).
+            entry.pop("input", None)
+        else:
+            try:
+                entry["input"] = {
+                    "target": api,
+                    "args": [wire.encode(item) for item in args],
+                    "kwargs": {key: wire.encode(item) for key, item in kwargs.items()},
+                }
+            except TypeError:
+                entry.pop("input", None)  # calls on stored objects can't be replayed alone
         if (signature in self.approved or broad in self.approved) and not where.startswith("refused"):
             return
         raise Divergence(message)
 
 
 _current: Session | None = None
+
+
+def is_probe_target(target: str) -> bool:
+    """Whether ``target`` labels a probe ("Filter [round trip]") rather than naming an API."""
+    return target.endswith(PROBE_SUFFIXES)
 
 
 def set_current(session: Session | None) -> None:

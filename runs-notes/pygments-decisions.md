@@ -165,3 +165,15 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
 - **Fuzz "crashes in common" was a harness bug (#131):** `common.rs` is a shared module, and the gate tried to run it as a target. Fixed to read `[[bin]]` targets from fuzz/Cargo.toml.
   - The run will be paused and relaunched so the running process loads the fix.
   - Rejected alternative: let the debuggers delete or rename `common.rs` themselves, which costs rounds and changes nothing in the port.
+
+### harden: mutation passed, strengthening discarded by a harness bug, #132 (2026-12-01 17:50–18:30 UTC)
+
+- `rust_mutation` passed at 17:50: the checks caught 25/36 mutants (69%, minimum 60%), and 4 weren't viable.
+- The test writer's strengthening (session 93) was discarded at 18:08 for "APIs rarely returning normally: ... [round trip]".
+  - Cause: harness #132. Ten held pickle round-trip probe differences were saved as regression cases whose target is a probe label, so their replays failed in the original too.
+  - Fixed: probe differences no longer save replayable inputs, the regression file drops probe targets, and hardening starts with a flush.
+- **Decided by the agent:** don't restart the run for #132.
+  - Restarting during cycle 2 would rerun cycle 1, about two hours including mutation.
+  - A discarded strengthening fails no gate: mutation already passed at 69%, and cycle 3 runs mutation again.
+  - The fix takes effect at the next restart or run, and its stale cases are pruned there.
+  - Rejected alternative: pause now and relaunch. That gets cycle 2's strengthening back, at the cost of about two hours.

@@ -249,17 +249,21 @@ def verify(
 
 def add_regressions(checks: str | Path, divergences: dict) -> int:
     """Save failing inputs as permanent tests. Only harness code writes this file."""
+    from portwright.compare.session import is_probe_target
+
     path = Path(checks) / "regressions.json"
-    existing = json.loads(path.read_text()) if path.exists() else []
+    saved = json.loads(path.read_text()) if path.exists() else []
+    # Probe labels name no API, so their replays only fail, in the original too (#132).
+    existing = [item for item in saved if not is_probe_target(item.get("target", ""))]
     known = {json.dumps(item, sort_keys=True) for item in existing}
     added = 0
     for entry in divergences.values():
         item = entry.get("input")
-        if item and json.dumps(item, sort_keys=True) not in known:
+        if item and not is_probe_target(item.get("target", "")) and json.dumps(item, sort_keys=True) not in known:
             existing.append(item)
             known.add(json.dumps(item, sort_keys=True))
             added += 1
-    if added:
+    if added or len(existing) != len(saved):
         path.write_text(json.dumps(existing, indent=1))
     runner = Path(checks) / "test_porter_regressions.py"
     if not runner.exists() or runner.read_text() != REGRESSION_RUNNER:  # harness-owned, so keep it current

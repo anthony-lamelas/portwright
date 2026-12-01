@@ -1282,11 +1282,13 @@ class Porter:
     def _flush_regressions(self) -> None:
         """Add saved failures to the locked checks. Only harness code may do this."""
         pending = self.paths.control / "pending_regressions.json"
-        if not pending.exists():
-            return
-        add_regressions(self.paths.checks, json.loads(pending.read_text()))
-        pending.unlink()
-        self._lock_checks()
+        before = hash_tree(self.paths.checks)
+        # Always run, so saved cases that can't be replayed are dropped too (#132).
+        add_regressions(self.paths.checks, json.loads(pending.read_text()) if pending.exists() else {})
+        if pending.exists():
+            pending.unlink()
+        if hash_tree(self.paths.checks) != before:
+            self._lock_checks()
 
     def _phase_port(self) -> None:
         self.board.release_all()  # claims left by a run that crashed or was killed
@@ -1467,6 +1469,7 @@ class Porter:
 
     def _phase_harden(self) -> None:
         config = self.config
+        self._flush_regressions()
         self._add_fuzz_targets()
         for cycle in range(1, config.harden_cycles + 1):
             self._log(f"  harden cycle {cycle}")
