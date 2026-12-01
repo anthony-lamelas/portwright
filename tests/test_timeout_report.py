@@ -1,0 +1,49 @@
+"""A check run that times out says which check was running (#133).
+
+The differential gate used to report only "check run timed out", so in sqlparse's
+harden phase two debuggers sped up code they guessed at without knowing which check
+had used the 30 minutes.
+"""
+
+import json
+import sys
+
+from portwright.gates.differential import run_checks, timed_out_report
+
+
+def test_report_names_the_running_check_and_the_slowest_finished(tmp_path):
+    progress = tmp_path / "progress.json"
+    progress.write_text(json.dumps({
+        "running": "test_toy.py::test_long",
+        "started": 0,
+        "finished": {"test_toy.py::test_quick": 0.2, "test_toy.py::test_medium": 41.0},
+    }))
+    text = timed_out_report(progress, 1800)
+    assert "timed out after 1800s" in text
+    assert "still running: test_toy.py::test_long" in text
+    assert text.index("test_medium") < text.index("test_quick")
+
+
+def test_report_without_progress_says_nothing_started(tmp_path):
+    assert "no check had started" in timed_out_report(tmp_path / "missing.json", 60)
+
+
+def test_a_timed_out_run_reports_the_hanging_check(tmp_path):
+    library = tmp_path / "toy"
+    library.mkdir()
+    (library / "toy.py").write_text("def f(x):\n    return x\n")
+    side = {"path": str(library), "module": "toy", "python": sys.executable}
+    checks = tmp_path / "checks"
+    checks.mkdir()
+    (checks / "test_toy.py").write_text(
+        "import time\n"
+        "from portwright.compare import same\n"
+        "def test_quick():\n"
+        "    same('f', 1)\n"
+        "def test_hangs():\n"
+        "    time.sleep(600)\n"
+    )
+    run = run_checks(checks, side, side, max_examples=5, run_timeout=30)
+    assert run.exit_status == -1
+    assert "still running: test_toy.py::test_hangs" in run.output
+    assert "test_toy.py::test_quick" in run.output

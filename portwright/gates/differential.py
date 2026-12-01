@@ -70,6 +70,7 @@ def run_checks(
             read = [checks_dir, reference["path"]]
     with isolation.scratch("portwright-checks-") as scratch:
         results = Path(scratch) / "results.json"
+        progress = Path(scratch) / "progress.json"
         config = Path(scratch) / "config.json"
         config.write_text(
             json.dumps(
@@ -77,6 +78,7 @@ def run_checks(
                     "reference": reference,
                     "candidate": candidate,
                     "results": str(results),
+                    "progress": str(progress),
                     "max_examples": max_examples,
                     "timeout": timeout,
                     "approved": sorted(approved),
@@ -101,7 +103,7 @@ def run_checks(
                 read=read, write=writable, port=port,
             )
         except subprocess.TimeoutExpired:
-            return CheckRun(exit_status=-1, output="check run timed out")
+            return CheckRun(exit_status=-1, output=timed_out_report(progress, run_timeout))
         output = done.stdout + done.stderr
         if not results.exists():
             return CheckRun(exit_status=done.returncode, output=output)
@@ -114,6 +116,25 @@ def run_checks(
             output=output,
             samples=data.get("samples", []),
         )
+
+
+def timed_out_report(progress: Path, run_timeout: float, slowest: int = 10) -> str:
+    """Say which check was running when the run timed out, and which finished ones took
+    longest, so a debugger knows where the time went (#133)."""
+    lines = [f"check run timed out after {int(run_timeout)}s"]
+    try:
+        data = json.loads(progress.read_text())
+    except (OSError, ValueError):
+        return lines[0] + "; no check had started (the checks or the original may hang on import)"
+    if data.get("running"):
+        lines.append(f"still running: {data['running']}")
+    else:
+        lines.append("no check was running (the time went between checks, or in setup or teardown)")
+    finished = sorted(data.get("finished", {}).items(), key=lambda item: -item[1])
+    if finished:
+        lines.append(f"{len(finished)} checks finished; the slowest:")
+        lines += [f"  {seconds}s  {nodeid}" for nodeid, seconds in finished[:slowest]]
+    return "\n".join(lines)
 
 
 def is_built_port(path: str | Path) -> bool:

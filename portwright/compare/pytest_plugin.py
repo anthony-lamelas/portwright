@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 from hypothesis import HealthCheck, settings
@@ -40,6 +41,30 @@ def pytest_configure(config) -> None:
     # The public names are compared once per run, whatever the checks call (#93), and
     # first, so their differences lead the list agents see.
     _surface_problems[:] = active.check_surface()
+
+
+# Which check is running, and how long the finished ones took, so a run that times out
+# can say where the time went: the gates otherwise only had "check run timed out", and
+# debuggers sped up code they guessed at (sqlparse harden, #133).
+_progress: dict = {"running": None, "started": None, "finished": {}}
+
+
+def _write_progress() -> None:
+    path = _config().get("progress")
+    if path:
+        Path(path).write_text(json.dumps(_progress))
+
+
+def pytest_runtest_logstart(nodeid, location) -> None:
+    _progress["running"], _progress["started"] = nodeid, time.time()
+    _write_progress()
+
+
+def pytest_runtest_logfinish(nodeid, location) -> None:
+    if _progress["started"] is not None:
+        _progress["finished"][nodeid] = round(time.time() - _progress["started"], 1)
+    _progress["running"], _progress["started"] = None, None
+    _write_progress()
 
 
 def pytest_runtest_logreport(report) -> None:
