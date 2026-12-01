@@ -153,3 +153,15 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
   - Rejected alternative: approve each address signature as it appears. That's harmless, but new inputs keep producing new signatures.
   - Numbered 130 because the coordinating session's #129 is landing on main.
 - The run wasn't stopped: each gate mounts `worker.py` fresh.
+
+### harden cycle 1: checks pass, then a false fuzz crash, harness #131 (2026-12-01 15:37–16:00 UTC)
+
+- `long1` merged at 15:37:
+  - round 2 fixed everything but `webify` once #130 was live;
+  - round 3 fixed `webify` (`upper()` before the 6-to-3 shortening);
+  - differential: no differences across 337,766 calls;
+  - upstream tests: 558/558;
+  - held-back tests: 608/608.
+- **Fuzz "crashes in common" was a harness bug (#131):** `common.rs` is a shared module, and the gate tried to run it as a target. Fixed to read `[[bin]]` targets from fuzz/Cargo.toml.
+  - The run will be paused and relaunched so the running process loads the fix.
+  - Rejected alternative: let the debuggers delete or rename `common.rs` themselves, which costs rounds and changes nothing in the port.

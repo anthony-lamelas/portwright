@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 from portwright.gates import GateResult
@@ -11,7 +12,20 @@ FUZZ_CONTAINER_MEMORY = "3g"
 
 
 def list_fuzz_targets(workspace) -> list[str]:
-    return sorted(path.stem for path in (Path(workspace) / "fuzz" / "fuzz_targets").glob("*.rs"))
+    """The ``[[bin]]`` targets in fuzz/Cargo.toml, or every fuzz_targets/*.rs without any.
+
+    A shared module such as fuzz_targets/common.rs is no target: pygments' fuzz gate
+    ran ``cargo fuzz run common``, which failed to build, and reported it as a crash (#131).
+    """
+    fuzz = Path(workspace) / "fuzz"
+    try:
+        bins = tomllib.loads((fuzz / "Cargo.toml").read_text()).get("bin", [])
+    except (OSError, tomllib.TOMLDecodeError):
+        bins = []
+    names = [entry["name"] for entry in bins if isinstance(entry, dict) and entry.get("name")]
+    if names:
+        return sorted(set(names))
+    return sorted(path.stem for path in (fuzz / "fuzz_targets").glob("*.rs"))
 
 
 def fuzz_gate(workspace, *, seconds_per_target: int = 60, target_dir=None, parallel: int = 3) -> GateResult:
