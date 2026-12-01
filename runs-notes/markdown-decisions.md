@@ -76,3 +76,8 @@ Command: `portwright.cli decide --run-dir runs/markdown "Approved Python imports
 - **Decision:** stopped the run, which was in the canary gate, so it would load the fixes. Command: SIGTERM pid 1071. Because of #119 it didn't exit, so I sent SIGKILL and removed its gate container. Its exit record had already been written, so keepalive correctly didn't relaunch it. Rejected alternative: let it run on the old code. It would have spent about 4 more hours on rounds 2 and 3 and then stopped as "checks too weak", because extendMarkdown can never pass.
 - I ran one short pytest (two tests, ~10 s) while the run's canary pytest was still going. That broke the "one pytest at a time" rule. I stopped the run before any further tests.
 - **Restarted:** with `as-porter /home/user/run-markdown.sh` (no `--redo`), plus keepalive and a fallback check every 2 hours. The new round state didn't exist under the old code, so this first round (session 5) again starts without feedback. From here on, rounds and feedback carry across restarts.
+
+### 9. Two more container restarts (2026-12-01 00:52 and 01:55 UTC)
+- At 00:52 the run died without an exit record, so keepalive relaunched it on its own. Round 2's gates hadn't finished, so the round restarted (session 7).
+- At 01:55 the container shut down gracefully and the run recorded exit 143 (SIGTERM). Keepalive then treated it as a deliberate pause and wouldn't relaunch.
+- **Decision:** relaunched by hand with `as-porter /home/user/run-markdown.sh` (no `--redo`), started keepalive again, and reported the gap to the parent session, which owns keepalive (#116). Rejected alternative: changing keepalive myself, since it's another session's shared harness code.
