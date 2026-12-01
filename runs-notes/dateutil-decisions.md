@@ -403,3 +403,13 @@ final_parity run cost ~$2.6.
   conflicts, and no change to the allow rules. Still waiting for the user's import approvals. Once
   they're given, I'll supervise the run as the doc describes: keepalive in the background, `status`
   instead of logs, `pause` instead of SIGTERM, and one send_later fallback every 2 hours.
+
+### D7. Python imports zoneinfo, tzdata and importlib.resources (decided by the user)
+- The user decided this directly in this session: "I approve the Python imports zoneinfo, tzdata and
+  importlib.resources for the dateutil run, and the ruling that they're used only to read TZPATH and
+  load tzdata resources the way the original does."
+- Commands: `approve --run-dir runs/dateutil --python-import zoneinfo`, `... tzdata`,
+  `... importlib.resources`, plus `decide "Use zoneinfo, tzdata and importlib.resources only to read
+  TZPATH and load tzdata resources the way the original does; all other logic stays in Rust."`
+- This narrows D6 for these three modules. sys and time are still not allowed.
+- Then `portwright-start-docker` and the saved run command plus `--redo port`. Keepalive is running.
