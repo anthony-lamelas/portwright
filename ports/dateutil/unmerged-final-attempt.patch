@@ -1,61 +1,70 @@
 diff --git a/CONFORMANCE.md b/CONFORMANCE.md
-index 2d9c6fe..29d05e9 100644
+index 80f43aa..2d9c6fe 100644
 --- a/CONFORMANCE.md
 +++ b/CONFORMANCE.md
-@@ -82,7 +82,6 @@ The arbiter judged these too important to decide itself. Nothing was approved fo
- 
+@@ -83,8 +83,6 @@ The arbiter judged these too important to decide itself. Nothing was approved fo
  - [final_parity] lib.rs changes beyond tz._tzfile/parser._parser registration (__version__, __all__, _version/_tzdata_impl wiring): The person's grant explicitly said change nothing else in lib.rs. The fix is reasonable and faithful, so a person should confirm at the end; the mods/mod.rs grant lets work proceed meanwhile.
  - [final_parity] Allowing sys, time, importlib.resources in the integrity ALLOWED_PYTHON_IMPORTS: This relaxes an integrity check; I won't change a check to let a gate pass. The need (tzdata blocking via sys.modules, time.tzset, resources) may be legitimate for the original's observable behavior, so a person should judge it. Agents should try reading TZ/tzdata through Rust (env, filesystem) first.
--- [final_parity] Any of the 17 differences that still fails after the next debugger round: I approve nothing now. If a pickle, easter, TZFILES, relativedelta or rrule difference persists, a person should judge it at the end. All of them change ordinary documented behavior.
+ - [final_parity] Any of the 17 differences that still fails after the next debugger round: I approve nothing now. If a pickle, easter, TZFILES, relativedelta or rrule difference persists, a person should judge it at the end. All of them change ordinary documented behavior.
+-- [final_parity] Adding `warnings` to the integrity ALLOWED_PYTHON_IMPORTS (needed for tests.test_tzfile::test_gettz_key_outside_tzpath_is_an_error x3): It is an integrity-check allowlist change, which only a person can decide. It looks legitimate because the original itself imports warnings for this, but it is not mine to approve. No difference is approved for the 3 failing tests.
+-- [final_parity] Any of the 17 reported differences still failing after the next round (pickle round trips, TZFILES, relativedelta.__radd__, rrule.__iter__, easter): All change ordinary documented behavior and none is a host artifact. Earlier rulings require matching the original. A person should decide at the end if they persist. No difference is approved.
  
  ## Decisions made during the run
  The arbiter (an agent) or the harness made these where runs used to stop for a person (#102), each with its reason. Agents followed them; a person can reverse any with `portwright.cli approve --remove`, `decide`, and `--redo`.
-@@ -94,8 +93,6 @@ The arbiter (an agent) or the harness made these where runs used to stop for a p
- - [final_parity] rule: easter.easter must evaluate in the original's order: check `1 <= method <= 3` first (raising the original's ValueError for out-of-range ints, and CPython's TypeError "'<=' not supported between instances of 'int' and 'NoneType'" for a non-int method such as None), and only then use year. So easter(2, None), easter(0.0, None), easter('', None), easter((), None) and easter({}, None) must all raise that TypeError with CPython's exact message. Do not let year arithmetic run before the method check.. Why: These are wrong-type inputs on documented arguments. The exception type and the CPython-internal message must match under the default rulings. They are real behavior differences, not harmless artifacts. Rejected: Approving the 10 easter signatures as harmless message differences. Rejected: the exception type and outcome kind differ (int,None returns instead of raising), so they are not harmless.
- - [final_parity] rule: Pickle round trips for tzfile, ZoneInfoFile, isoparser and parserinfo must work as in the original. Classes must report __module__ as the original does (dateutil.tz._tzfile, dateutil.parser._parser, dateutil.parser.isoparser) and be reachable by that dotted path via sys.modules. Their __reduce__/__getstate__ must match the original so pickle.dumps and pickle.loads return an equal object.. Why: Pickling round trips are observable behavior that real tests exercise. The person granted lib.rs registration of the submodules for this purpose. Rejected: Approving the four round-trip differences. Rejected: pickling ordinary library objects must not fail.
+@@ -98,16 +96,6 @@ The arbiter (an agent) or the harness made these where runs used to stop for a p
  - [final_parity] rule: Add the module attribute tz.TZFILES = ['/etc/localtime', 'localtime'] (a list, as in the original), and use it the way the original does when tzlocal/gettz look up local zone files. Match the original's relativedelta.__radd__ result for non-datetime objects (return what the original returns, including NotImplemented or the delegated __add__ result) and rrule.__iter__ error type and message for the failing input exactly as CPython raises them.. Why: These are missing or divergent public surface and error behavior on ordinary input. Matching the original is possible, so no difference is justified. Rejected: Approving tz.TZFILES missing, relativedelta.__radd__ (object) and the rrule.__iter__ error differences. Rejected: none is a host artifact or a repr nobody parses.
--- [final_parity] rule: All 17 reported differences stay open; none is a host artifact. Fix by matching the original: (1) easter.easter checks `1 <= method <= 3` first, so a non-int method like None raises TypeError "'<=' not supported between instances of 'int' and 'NoneType'" before year is touched, for every year type. (2) tzfile, ZoneInfoFile, isoparser and parserinfo must pickle via the original's __reduce__/__getstate__ with __module__ set to the original dotted path, and the submodule must be in sys.modules. (3) Add tz.TZFILES = ['/etc/localtime', 'localtime'] as a list. (4) relativedelta.__radd__ and rrule.__iter__ must match the original's results and exceptions exactly, found by running the Python source on the failing input.. Why: Each difference is a different exception type, outcome kind, or missing public name on ordinary input. The earlier final_parity rulings already require matching, so this restates them as one checklist for the debuggers. Rejected: Approving the easter message differences as CPython-internal text. I rejected that because the exception type and outcome kind also differ.
--- [final_parity] hold `Any of the 17 differences that still fails after the next debugger round`. Why: I approve nothing now. If a pickle, easter, TZFILES, relativedelta or rrule difference persists, a person should judge it at the end. All of them change ordinary documented behavior. Rejected: Approving a difference only so the gate passes.
+ - [final_parity] rule: All 17 reported differences stay open; none is a host artifact. Fix by matching the original: (1) easter.easter checks `1 <= method <= 3` first, so a non-int method like None raises TypeError "'<=' not supported between instances of 'int' and 'NoneType'" before year is touched, for every year type. (2) tzfile, ZoneInfoFile, isoparser and parserinfo must pickle via the original's __reduce__/__getstate__ with __module__ set to the original dotted path, and the submodule must be in sys.modules. (3) Add tz.TZFILES = ['/etc/localtime', 'localtime'] as a list. (4) relativedelta.__radd__ and rrule.__iter__ must match the original's results and exceptions exactly, found by running the Python source on the failing input.. Why: Each difference is a different exception type, outcome kind, or missing public name on ordinary input. The earlier final_parity rulings already require matching, so this restates them as one checklist for the debuggers. Rejected: Approving the easter message differences as CPython-internal text. I rejected that because the exception type and outcome kind also differ.
+ - [final_parity] hold `Any of the 17 differences that still fails after the next debugger round`. Why: I approve nothing now. If a pickle, easter, TZFILES, relativedelta or rrule difference persists, a person should judge it at the end. All of them change ordinary documented behavior. Rejected: Approving a difference only so the gate passes.
+-- [final_parity] rule: The original's tz.py imports `warnings` and calls warnings.filterwarnings('error', category=DeprecatedTzKeyWarning, append=True) before warning when a gettz/zoneinfo key escapes TZPATH. The port may do the same with a single py.import("warnings") at that point, and only there (and the equivalent zoneinfo.rebuild spot), with no other logic delegated to Python. Do not edit or bypass the integrity check to do this; if the check rejects the import, stop and leave the 3 test_gettz_key_outside_tzpath_is_an_error cases failing for a person.. Why: The person's ruling allows the import machinery where the original imports a module itself, and `warnings` is imported by the original for exactly this behavior. Default rulings require warnings to go through Python's warnings module with the original's categories. I can't change the integrity check's allowed list. Rejected: Approving a blanket relaxation of the integrity allowed imports; rejected because I can't change a check and the person declined relaxing it.
+-- [final_parity] hold `Adding `warnings` to the integrity ALLOWED_PYTHON_IMPORTS (needed for tests.test_tzfile::test_gettz_key_outside_tzpath_is_an_error x3)`. Why: It is an integrity-check allowlist change, which only a person can decide. It looks legitimate because the original itself imports warnings for this, but it is not mine to approve. No difference is approved for the 3 failing tests. Rejected: Approving a difference for the 3 tests; rejected since it is documented behavior (key escaping TZPATH raises by default) and security-adjacent path handling.
+-- [final_parity] rule: Port each Python function body in the original's statement order. For easter.easter, the first statement is `if not (1 <= method <= 3)`: evaluate it before touching year. Chained comparison `1 <= method` raises CPython's TypeError "'<=' not supported between instances of 'int' and 'NoneType'" for method=None. Use the same pattern for any non-int method (type name of the actual operand). Year arithmetic starts only after the check passes. A year-type failure (e.g. `year % 19` on str/tuple/dict) is raised only after a valid method, with CPython's own message for that operation.. Why: Earlier rulings already require this, but the debuggers kept failing the 10 easter signatures. This restates the rule in a checkable form (check order). Source: upstream easter.py lines 51-52. Rejected: Approving the easter message differences as CPython-internal text; rejected because the exception type and outcome kind also differ.
+-- [final_parity] hold `Any of the 17 reported differences still failing after the next round (pickle round trips, TZFILES, relativedelta.__radd__, rrule.__iter__, easter)`. Why: All change ordinary documented behavior and none is a host artifact. Earlier rulings require matching the original. A person should decide at the end if they persist. No difference is approved. Rejected: Approving differences just so the gate passes.
+-
+-## Python modules approved for the bindings
+-The integrity gate lets the PyO3 layer import these, because the original's public API is built on them. Work done inside them is Python, not Rust.
+-- `zoneinfo`
+-- `tzdata`
+-- `importlib.resources`
  
  ## Rulings by a person
  Agents had to follow these. Some accept differences that the list above doesn't show.
-@@ -151,21 +148,9 @@ A reviewer found these inputs reach behavior outside the library's own code befo
+@@ -117,7 +105,6 @@ Agents had to follow these. Some accept differences that the list above doesn't
+ - Granted: you may now change crates/dateutil-port-py/src/lib.rs. Register dateutil.tz._tzfile and dateutil.parser._parser as dotted submodules in lib.rs (module.add next to tz.tz / parser.isoparser), so pickle finds tzfile, ZoneInfoFile and parserinfo. Change nothing else in lib.rs.
+ - Answer to the request to allow sys, time and importlib.resources in the integrity check's allowed imports: declined. The integrity rules aren't relaxed for a port. Follow TZ, TZPATH and tzdata from Rust: read the TZ environment variable at call time, use libc (tzset/localtime_r) where the original relies on time.timezone/altzone/tzname, and use the import machinery only where the original imports a module itself. If an upstream test still can't be matched without CPython's sys or time modules, propose a difference naming the test and why; don't work around the integrity check.
+ - Widening the earlier grant of crates/dateutil-port-py/src/lib.rs (requests lib_rs_version_all and lib_rs_root_attrs): besides registering tz._tzfile and parser._parser, you may set the root module's package surface to match the original: __version__ = '4.0.0'; __all__ = [easter, parser, relativedelta, rrule, tz, utils], with zoneinfo importable but not in __all__; zoneinfo as a lazy attribute that warns as the original does; and dateutil._version and dateutil._tzdata_impl registered as importable modules. Keep lib.rs changes to the package surface.
+-- Use zoneinfo, tzdata and importlib.resources only to read TZPATH and load tzdata resources the way the original does; all other logic stays in Rust.
+ 
+ ## Default rulings
+ Every run applies these unless a person ruled otherwise, so some differences they allow aren't listed above.
+@@ -164,13 +151,11 @@ A reviewer found these inputs reach behavior outside the library's own code befo
  ## Differences agents proposed (not approved unless listed above)
  - {"signature": "easter outcome.value.repr", "reason": "API name `easter` resolves to the module object; original repr embeds the host-specific upstream file path (<module 'dateutil.easter' from '.../easter.py'>). Port module is built-in submodule with no __file__; matching needs a hardcoded host path. Probable harness artifact: normalize module reprs."}
  - {"signature": "dateutil.__all__ includes 'zoneinfo'", "reason": "The maturin wrapper does `from .dateutil import *`, which exports only names in __all__; to make `dateutil.zoneinfo` resolve as an attribute (as the original's lazy __getattr__ does) it must be listed. The extension may not import `dateutil` to set the attribute itself (integrity)."}
--- {"signature": "tests test_tzfile::test_gettz_utc_without_time_zone_data, test_available_iana_timezones_*, test_zoneinfo::test_zoneinfofile_no_tzdata, test_tzfile::test_gettz_key_outside_tzpath_is_an_error, test_tzpath_setting", "reason": "Needs imports the integrity check forbids (sys.modules tzdata blocking, warnings.filterwarnings, importlib.resources) or an import-time DeprecationWarning for an eagerly built submodule; a person declined relaxing ALLOWED_PYTHON_IMPORTS."}
--- {"signature": "tests.test_imports test_lazy_import_zoneinfo, test_import_zone_info_direct/from/star", "reason": "Needs imports the integrity check forbids (sys.modules tzdata blocking, warnings.filterwarnings, importlib.resources) or an import-time DeprecationWarning for an eagerly built submodule; a person declined relaxing ALLOWED_PYTHON_IMPORTS."}
+-- {"signature": "tz.gettz('../outside/X') under warnings.resetwarnings(): DeprecatedTzKeyWarning is raised as an error (tests.test_tzfile::test_gettz_key_outside_tzpath_is_an_error)", "reason": "The original calls warnings.filterwarnings('error', category=DeprecatedTzKeyWarning, append=True) before warnings.warn. `warnings` is not an approved import for the bindings and PyErr::warn cannot append a filter, so the port only warns (FutureWarning is shown, not raised) unless the caller's filters say error. Needs `warnings` in approved_imports."}
+ - {"signature": "tests test_tzfile::test_gettz_utc_without_time_zone_data, test_available_iana_timezones_*, test_zoneinfo::test_zoneinfofile_no_tzdata, test_tzfile::test_gettz_key_outside_tzpath_is_an_error, test_tzpath_setting", "reason": "Needs imports the integrity check forbids (sys.modules tzdata blocking, warnings.filterwarnings, importlib.resources) or an import-time DeprecationWarning for an eagerly built submodule; a person declined relaxing ALLOWED_PYTHON_IMPORTS."}
+ - {"signature": "tests.test_imports test_lazy_import_zoneinfo, test_import_zone_info_direct/from/star", "reason": "Needs imports the integrity check forbids (sys.modules tzdata blocking, warnings.filterwarnings, importlib.resources) or an import-time DeprecationWarning for an eagerly built submodule; a person declined relaxing ALLOWED_PYTHON_IMPORTS."}
  - {"signature": "dateutil.__version__, dateutil.zoneinfo lazy attribute, exact dateutil.__all__ (tests test_imports::{test_import_version_root,test_version_matches_distribution_metadata,test_lazy_import_zoneinfo,test_import_zone_info_*}, test_import_star::test_imported_modules)", "reason": "maturin's generated dateutil/__init__.py does `from .dateutil import *` and copies __all__, so only names listed in __all__ reach the package. __version__ and zoneinfo can't be attributes without being in __all__, and test_import_star needs __all__ to be exactly the six modules. Reaching the wrapper object would need sys.modules (import of sys is not allowed). The port keeps zoneinfo in __all__ so dateutil.zoneinfo works."}
  - {"signature": "tests: test_tz::TzLocalNixTest::{testTimeOnlyDSTLocalDST,testTimeOnlyOffsetLocalDST}, test_tz::test_tzlocal_utc_unequal[*], test_parser::TestTZVar::test_tzlocal_parse_fold, test_tzfile::{test_tzpath_setting,test_gettz_utc_without_time_zone_data[*],test_available_iana_timezones_{tzpath_only,missing_path,empty},test_gettz_key_outside_tzpath_is_an_error[*]}, test_zoneinfo::test_zoneinfofile_no_tzdata", "reason": "They change the zone with time.tzset(), block tzdata through sys.modules['tzdata']=None, or rely on warnings.filterwarnings('error', append=True) inside gettz. The port can't import time, sys or warnings (integrity rule, person declined); tzlocal is fixed to the gate host (UTC) and tzdata is read from files."}
--- {"signature": "tests.test_tzfile::{test_gettz_utc_without_time_zone_data,test_available_iana_timezones_*,test_zoneinfofile_no_tzdata,test_gettz_key_outside_tzpath_is_an_error,test_tzpath_setting}; tests.test_imports::{test_lazy_import_zoneinfo,test_import_zone_info_*}", "reason": "These tests set sys.modules['tzdata']=None, patch importlib.resources, or need warnings.filterwarnings('error') / the import-time zoneinfo DeprecationWarning. Matching needs sys/warnings/importlib imports, which the integrity check forbids (person declined relaxing it). Port reads tzdata files directly from Rust."}
--- {"signature": "tests.test_tzfile::test_gettz_key_outside_tzpath_is_an_error[3 params]", "reason": "The test relies on warnings.filterwarnings('error', append=True) applied inside the original module. The port cannot import warnings under the integrity check."}
--- {"signature": "tests.test_tzfile::test_gettz_utc_without_time_zone_data, test_available_iana_timezones_{tzpath_only,missing_path,empty}, tests.test_zoneinfo::test_zoneinfofile_no_tzdata", "reason": "Tests set sys.modules['tzdata']=None to simulate a missing tzdata. The port reads tzdata files directly and never imports it, so the mock has no effect. Honoring it would need sys, which the integrity check forbids."}
--- {"signature": "tests.test_tzfile::test_tzpath_setting", "reason": "Test mocks importlib.resources via dateutil._tzdata_impl._open_binary. The port reads files directly; matching needs importlib.resources, which is declined."}
--- {"signature": "tests.test_imports::test_lazy_import_zoneinfo, test_import_zone_info_direct/from/star", "reason": "Tests re-import dateutil.zoneinfo after cleaning sys.modules and expect an import-time DeprecationWarning. The port builds the module eagerly, and warning on a fresh import needs sys/importlib, which the integrity check forbids."}
--- {"signature": "tests.test_tzfile test_gettz_utc_without_time_zone_data, test_gettz_key_outside_tzpath_is_an_error, test_available_iana_timezones_{tzpath_only,missing_path,empty}, test_tzpath_setting; tests.test_zoneinfo test_zoneinfofile_no_tzdata", "reason": "They block tzdata via sys.modules['tzdata']=None or patch importlib.resources/_tzdata_impl internals. The port reads tzdata files from Rust and may not import sys/importlib.resources (integrity check; person declined relaxing it)."}
--- {"signature": "tests.test_tz test_tzlocal_utc_unequal[*], TzLocalNixTest.testTimeOnlyDSTLocalDST/testTimeOnlyOffsetLocalDST, test_parser TestTZVar.test_tzlocal_parse_fold", "reason": "These set os.environ['TZ'] and call time.tzset(), then expect tzlocal() to follow time.timezone/altzone/tzname/localtime. The port's tzlocal is fixed to the gate host (UTC) because reading libc tzset/localtime_r needs unsafe FFI (forbidden, #![forbid(unsafe_code)]) or an unapproved crate, and the integrity check declines importing time. Gate behavior (TZ unset, UTC) matches."}
--- {"signature": "tests.test_tzfile (tzpath_setting, key_outside_tzpath, utc_without_time_zone_data, available_iana_timezones_*), tests.test_zoneinfo::test_zoneinfofile_no_tzdata, tests.test_imports zoneinfo warning tests", "reason": "They patch sys.modules['tzdata'], importlib.resources or re-import the module after clean_import. Matching needs sys/importlib imports the integrity check forbids, and a PyO3 module isn't re-initialised on re-import."}
--- {"signature": "tests.test_imports test_lazy_import_zoneinfo, test_import_zone_info_{direct,from,star}", "reason": "They re-import dateutil.zoneinfo in a cleaned sys.modules and expect an import-time DeprecationWarning. The module is built eagerly in the compiled extension and warnings/sys imports are not allowed, so the lazy warn-on-first-access cannot be reproduced."}
- - {"signature": "dateutil.__all__ includes 'zoneinfo' (tests.test_import_star::test_imported_modules)", "reason": "The harness package shim does `from .dateutil import *` and copies only names in __all__; without 'zoneinfo' there, dateutil.zoneinfo is not an attribute (50 differential surface diffs). The extension cannot reach the shim without importing dateutil/sys, which the integrity check forbids."}
--- {"signature": "upstream tests that mock sys.modules['tzdata'], importlib.resources, or expect an import-time zoneinfo DeprecationWarning (14 tests in test_imports, test_tzfile, test_zoneinfo)", "reason": "They need the port to import sys/importlib.resources/warnings, which the integrity check forbids and a person declined to relax. Port reads tzdata from files directly."}
- - {"signature": "relativedelta outcome.value.repr (module object)", "reason": "The probe fetches the attribute `relativedelta` of the package, which is a module in both. Its repr embeds the file path the reference was imported from (/home/user/portwright/runs/dateutil/upstream/src/dateutil/relativedelta.py), a host-specific path of the reference checkout. A compiled port has no such file, and hardcoding that path would be special-casing."}
- 
- ## Likely bugs in the original
-@@ -185,11 +170,11 @@ Cost is Claude Code's client-side estimate of the API-equivalent price, not a bi
+ - {"signature": "tests.test_tzfile::{test_gettz_utc_without_time_zone_data,test_available_iana_timezones_*,test_zoneinfofile_no_tzdata,test_gettz_key_outside_tzpath_is_an_error,test_tzpath_setting}; tests.test_imports::{test_lazy_import_zoneinfo,test_import_zone_info_*}", "reason": "These tests set sys.modules['tzdata']=None, patch importlib.resources, or need warnings.filterwarnings('error') / the import-time zoneinfo DeprecationWarning. Matching needs sys/warnings/importlib imports, which the integrity check forbids (person declined relaxing it). Port reads tzdata files directly from Rust."}
+-- {"signature": "tests.test_tzfile::test_gettz_key_outside_tzpath_is_an_error (3 params)", "reason": "The original's _warn_tzpath_escape calls warnings.filterwarnings('error', category=DeprecatedTzKeyWarning, append=True) before warn(), so gettz('../x') raises under reset filters. The port warns through PyErr::warn but cannot install that filter: integrity forbids importing 'warnings' (ALLOWED_PYTHON_IMPORTS) and bans __import__. Without the filter the call only warns."}
+ - {"signature": "tests.test_tzfile::test_gettz_key_outside_tzpath_is_an_error[3 params]", "reason": "The test relies on warnings.filterwarnings('error', append=True) applied inside the original module. The port cannot import warnings under the integrity check."}
+ - {"signature": "tests.test_tzfile::test_gettz_utc_without_time_zone_data, test_available_iana_timezones_{tzpath_only,missing_path,empty}, tests.test_zoneinfo::test_zoneinfofile_no_tzdata", "reason": "Tests set sys.modules['tzdata']=None to simulate a missing tzdata. The port reads tzdata files directly and never imports it, so the mock has no effect. Honoring it would need sys, which the integrity check forbids."}
+ - {"signature": "tests.test_tzfile::test_tzpath_setting", "reason": "Test mocks importlib.resources via dateutil._tzdata_impl._open_binary. The port reads files directly; matching needs importlib.resources, which is declined."}
+@@ -200,11 +185,11 @@ Cost is Claude Code's client-side estimate of the API-equivalent price, not a bi
  
  | Role | Sessions | Output tokens | Estimated cost |
  | --- | --- | --- | --- |
--| arbiter | 3 | 4,886 | $0.20 |
--| debugger | 26 | 210,560 | $9.94 |
-+| arbiter | 2 | 3,651 | $0.13 |
-+| debugger | 16 | 191,605 | $7.37 |
+-| arbiter | 5 | 7,387 | $0.34 |
+-| debugger | 36 | 260,742 | $12.43 |
++| arbiter | 3 | 4,886 | $0.20 |
++| debugger | 26 | 210,560 | $9.94 |
  | domain_reviewer | 1 | 11,041 | $0.28 |
  | planner | 1 | 21,331 | $0.49 |
  | porter | 13 | 626,285 | $16.32 |
  | test_writer | 3 | 145,925 | $6.35 |
  
--**Total estimate:** $33.58
-+**Total estimate:** $30.94
+-**Total estimate:** $36.21
++**Total estimate:** $33.58
 diff --git a/crates/dateutil-port-core/src/tz_core/local.rs b/crates/dateutil-port-core/src/tz_core/local.rs
 new file mode 100644
 index 0000000..6115ffb
@@ -630,31 +639,48 @@ index c729c35..622c35c 100644
      }
  
 diff --git a/crates/dateutil-port-py/src/lib.rs b/crates/dateutil-port-py/src/lib.rs
-index eac9372..7f9f0fd 100644
+index eac9372..aa6ba54 100644
 --- a/crates/dateutil-port-py/src/lib.rs
 +++ b/crates/dateutil-port-py/src/lib.rs
-@@ -44,6 +44,11 @@ fn module_init(module: &Bound<'_, PyModule>) -> PyResult<()> {
-     mods::zoneinfo_rebuild::populate(&rebuild)?;
-     zoneinfo.add("rebuild", &rebuild)?;
+@@ -4,8 +4,9 @@
+ mod mods;
+ mod portwright_submodules;
  
++use pyo3::exceptions::PyImportError;
+ use pyo3::prelude::*;
+-use pyo3::types::PyModule;
++use pyo3::types::{PyCFunction, PyDict, PyModule, PyTuple};
+ 
+ fn sub<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>> {
+     PyModule::new(py, name)
+@@ -38,11 +39,13 @@ fn module_init(module: &Bound<'_, PyModule>) -> PyResult<()> {
+     mods::isoparser::populate(&isoparser)?;
+     parser.add("isoparser", &isoparser)?;
+ 
+-    let zoneinfo = sub(py, "dateutil.zoneinfo")?;
+-    mods::zoneinfo::populate(&zoneinfo)?;
+     let rebuild = sub(py, "dateutil.zoneinfo.rebuild")?;
+     mods::zoneinfo_rebuild::populate(&rebuild)?;
+-    zoneinfo.add("rebuild", &rebuild)?;
++
 +    let tzdata_impl = sub(py, "dateutil._tzdata_impl")?;
 +    mods::tzdata_impl::populate_impl(&tzdata_impl)?;
 +    let version = sub(py, "dateutil._version")?;
 +    mods::tzdata_impl::populate_version(&version)?;
-+
+ 
      for (name, m) in [
          ("easter", &easter),
-         ("parser", &parser),
-@@ -52,6 +57,8 @@ fn module_init(module: &Bound<'_, PyModule>) -> PyResult<()> {
+@@ -51,7 +54,8 @@ fn module_init(module: &Bound<'_, PyModule>) -> PyResult<()> {
+         ("rrule", &rrule),
          ("tz", &tz),
          ("utils", &utils),
-         ("zoneinfo", &zoneinfo),
+-        ("zoneinfo", &zoneinfo),
 +        ("_tzdata_impl", &tzdata_impl),
 +        ("_version", &version),
      ] {
          module.add(name, m)?;
      }
-@@ -60,19 +67,18 @@ fn module_init(module: &Bound<'_, PyModule>) -> PyResult<()> {
+@@ -60,19 +64,40 @@ fn module_init(module: &Bound<'_, PyModule>) -> PyResult<()> {
      module.add("tz.tz", &tz_tz)?;
      module.add("parser.isoparser", &isoparser)?;
      module.add("zoneinfo.rebuild", &rebuild)?;
@@ -681,7 +707,29 @@ index eac9372..7f9f0fd 100644
      )?;
 -    portwright_submodules::register_submodules(module)?;
 +    // Names the original's root has outside `__all__`; the package shim copies them.
-+    module.setattr("__wrapper_names__", ("__version__", "zoneinfo"))?;
++    module.setattr("__wrapper_names__", ("__version__",))?;
++    // `dateutil.zoneinfo` is built, and warns, when first imported.
++    module.setattr("__wrapper_lazy__", ("zoneinfo",))?;
++    let rebuild = rebuild.unbind();
++    let load = PyCFunction::new_closure(
++        py,
++        Some(c"__wrapper_load__"),
++        None,
++        move |args: &Bound<'_, PyTuple>, _kw: Option<&Bound<'_, PyDict>>| -> PyResult<Py<PyAny>> {
++            let py = args.py();
++            let name: String = args.get_item(0)?.extract()?;
++            let stacklevel: i32 = args.get_item(1)?.extract()?;
++            if name != "zoneinfo" {
++                return Err(PyImportError::new_err(format!("No module named {name:?}")));
++            }
++            let zoneinfo = sub(py, "dateutil.zoneinfo")?;
++            mods::zoneinfo::populate(&zoneinfo)?;
++            zoneinfo.add("rebuild", rebuild.bind(py))?;
++            mods::zoneinfo::warn_deprecated_import(py, stacklevel)?;
++            Ok(zoneinfo.into_any().unbind())
++        },
++    )?;
++    module.setattr("__wrapper_load__", load)?;
      Ok(())
  }
 diff --git a/crates/dateutil-port-py/src/mods/easter.rs b/crates/dateutil-port-py/src/mods/easter.rs
@@ -956,7 +1004,7 @@ index b49fdde..c3ab128 100644
  
  fn local_isdst<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py>> {
 diff --git a/crates/dateutil-port-py/src/mods/tz_file.rs b/crates/dateutil-port-py/src/mods/tz_file.rs
-index 7b380af..bb14606 100644
+index 7b380af..62cae19 100644
 --- a/crates/dateutil-port-py/src/mods/tz_file.rs
 +++ b/crates/dateutil-port-py/src/mods/tz_file.rs
 @@ -7,7 +7,7 @@
@@ -968,7 +1016,237 @@ index 7b380af..bb14606 100644
  };
  use pyo3::exceptions::{PyAttributeError, PyIndexError, PyTypeError, PyValueError};
  use pyo3::prelude::*;
-@@ -489,6 +489,85 @@ struct Handle {
+@@ -17,7 +17,6 @@ use pyo3::types::{
+     PyString, PyTuple, PyType,
+ };
+ use std::path::{Path, PathBuf};
+-use std::sync::Mutex;
+ 
+ type Obj<'py> = Bound<'py, PyAny>;
+ type Vals<'a, 'py> = &'a [Option<Obj<'py>>];
+@@ -212,161 +211,36 @@ fn getattr_opt<'py>(o: &Obj<'py>, name: &str) -> PyResult<Option<Obj<'py>>> {
+ // TZPATH
+ // ---------------------------------------------------------------------------
+ 
+-static TZPATH: Mutex<Option<Py<PyTuple>>> = Mutex::new(None);
+-/// `sysconfig.get_config_var("TZPATH")` of the gate interpreter.
+-const DEFAULT_TZPATH: &str =
+-    "/usr/share/zoneinfo:/usr/lib/zoneinfo:/usr/share/lib/zoneinfo:/etc/zoneinfo";
+-
+-/// The current `TZPATH` entries that are `str`.
++/// The current `TZPATH` entries that are `str` (`zoneinfo.TZPATH`).
+ pub fn tzpath(py: Python<'_>) -> Vec<String> {
+-    let guard = TZPATH.lock().ok();
+-    guard
+-        .and_then(|g| g.as_ref().map(|t| t.clone_ref(py)))
+-        .map(|t| {
+-            t.bind(py)
+-                .iter()
+-                .filter_map(|e| e.extract::<String>().ok())
++    py.import("zoneinfo")
++        .and_then(|m| m.getattr("TZPATH"))
++        .and_then(|t| t.try_iter())
++        .map(|it| {
++            it.filter_map(|e| e.ok())
++                .filter_map(|e| {
++                    if let Ok(s) = e.extract::<String>() {
++                        return Some(s);
++                    }
++                    // `os.path.join` accepts path-like entries.
++                    e.get_type()
++                        .getattr("__fspath__")
++                        .and_then(|f| f.call1((&e,)))
++                        .and_then(|p| p.extract::<String>())
++                        .ok()
++                })
+                 .collect()
+         })
+         .unwrap_or_default()
+ }
+ 
+-fn fspath<'py>(o: &Obj<'py>) -> PyResult<Obj<'py>> {
+-    if o.is_instance_of::<PyString>() || o.is_instance_of::<PyBytes>() {
+-        return Ok(o.clone());
+-    }
+-    match getattr_opt(&o.get_type().into_any(), "__fspath__")? {
+-        Some(f) => {
+-            let r = f.call1((o,))?;
+-            if r.is_instance_of::<PyString>() || r.is_instance_of::<PyBytes>() {
+-                Ok(r)
+-            } else {
+-                Err(PyTypeError::new_err(format!(
+-                    "expected {}.__fspath__() to return str or bytes, not {}",
+-                    type_name(o),
+-                    type_name(&r)
+-                )))
+-            }
+-        }
+-        None => Err(PyTypeError::new_err(format!(
+-            "expected str, bytes or os.PathLike object, not {}",
+-            type_name(o)
+-        ))),
+-    }
+-}
+-
+-fn isabs(o: &Obj<'_>) -> PyResult<bool> {
+-    let p = fspath(o)?;
+-    if let Ok(b) = p.cast::<PyBytes>() {
+-        Ok(b.as_bytes().first() == Some(&b'/'))
+-    } else {
+-        Ok(p.extract::<String>()
+-            .map(|s| s.starts_with('/'))
+-            .unwrap_or(false))
+-    }
+-}
+-
+-fn invalid_paths_message(items: &Obj<'_>) -> PyResult<String> {
+-    let mut out = String::from("Paths should be absolute but found the following relative paths:");
+-    for p in items.try_iter()? {
+-        let p = p?;
+-        if !isabs(&p)? {
+-            out.push_str("\n    ");
+-            let s = fspath(&p)?;
+-            out.push_str(&s.extract::<String>().unwrap_or_default());
+-        }
+-    }
+-    Ok(out)
+-}
+-
+-fn set_tzpath(t: Bound<'_, PyTuple>) {
+-    if let Ok(mut g) = TZPATH.lock() {
+-        *g = Some(t.unbind());
+-    }
+-}
+-
+-static INVALID_WARNING: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+-
+-/// `zoneinfo.InvalidTZPathWarning`, a `RuntimeWarning` subclass.
+-fn invalid_tzpath_warning(py: Python<'_>) -> PyResult<Obj<'_>> {
+-    if let Some(c) = INVALID_WARNING.get(py) {
+-        return Ok(c.bind(py).clone());
+-    }
+-    let ns = PyDict::new(py);
+-    ns.set_item("__module__", "zoneinfo._tzpath")?;
+-    let base = py.import("builtins")?.getattr("RuntimeWarning")?;
+-    let cls =
+-        py.get_type::<PyType>()
+-            .call1(("InvalidTZPathWarning", PyTuple::new(py, [base])?, ns))?;
+-    let _ = INVALID_WARNING.set(py, cls.clone().unbind());
+-    Ok(cls)
+-}
+-
+-fn reset_from_env(py: Python<'_>, stacklevel: usize) -> PyResult<()> {
+-    let env = std::env::var_os("PYTHONTZPATH")
+-        .map(|s| s.to_string_lossy().into_owned())
+-        .unwrap_or_else(|| DEFAULT_TZPATH.to_string());
+-    let mut kept: Vec<String> = Vec::new();
+-    if !env.is_empty() {
+-        let raw: Vec<&str> = env.split(':').collect();
+-        kept = raw
+-            .iter()
+-            .filter(|p| p.starts_with('/'))
+-            .map(|p| (*p).to_string())
+-            .collect();
+-        if kept.len() != raw.len() {
+-            let list = PyList::new(py, &raw)?;
+-            let msg = invalid_paths_message(list.as_any())?;
+-            let cat = invalid_tzpath_warning(py)?;
+-            PyErr::warn(
+-                py,
+-                &cat,
+-                &std::ffi::CString::new(format!(
+-                    "Invalid paths specified in PYTHONTZPATH environment variable. {msg}"
+-                ))
+-                .map_err(|_| PyValueError::new_err("embedded null character"))?,
+-                i32::try_from(stacklevel).unwrap_or(2),
+-            )?;
+-        }
+-    }
+-    set_tzpath(PyTuple::new(py, kept)?);
+-    Ok(())
+-}
+-
+-/// Reset global TZPATH.
+-fn reset_tzpath_impl(py: Python<'_>, to: Option<Obj<'_>>) -> PyResult<()> {
+-    let Some(to) = to.filter(|t| !t.is_none()) else {
+-        return reset_from_env(py, 4);
+-    };
+-    if to.is_instance_of::<PyString>() || to.is_instance_of::<PyBytes>() {
+-        return Err(PyTypeError::new_err(format!(
+-            "tzpaths must be a list or tuple, not {}: {}",
+-            to.get_type().repr()?,
+-            to.repr()?
+-        )));
+-    }
+-    for p in to.try_iter()? {
+-        if !isabs(&p?)? {
+-            return Err(PyValueError::new_err(invalid_paths_message(&to)?));
+-        }
+-    }
+-    let items: Vec<Obj<'_>> = to.try_iter()?.collect::<PyResult<_>>()?;
+-    set_tzpath(PyTuple::new(py, items)?);
+-    Ok(())
+-}
+-
+-fn tz_getattr<'py>(py: Python<'py>, name: &str) -> PyResult<Obj<'py>> {
++fn tz_getattr<'py>(py: Python<'py>, module: &str, name: &str) -> PyResult<Obj<'py>> {
+     if name == "TZPATH" {
+-        let g = TZPATH
+-            .lock()
+-            .map_err(|_| PyValueError::new_err("TZPATH lock poisoned"))?;
+-        Ok(match g.as_ref() {
+-            Some(t) => t.bind(py).clone().into_any(),
+-            None => PyTuple::empty(py).into_any(),
+-        })
++        py.import("zoneinfo")?.getattr("TZPATH")
+     } else {
+         Err(PyAttributeError::new_err(format!(
+-            "Module 'dateutil.tz' has no attribute {}",
++            "Module {} has no attribute {}",
++            PyString::new(py, module).repr()?,
+             PyString::new(py, name).repr()?
+         )))
+     }
+@@ -436,30 +310,20 @@ fn walk(root: &Path, dir: &Path, top: bool, zones: &mut Vec<String>) {
+     }
+ }
+ 
+-/// Where the `tzdata` package may be installed in the gate image.
+-const TZDATA_DIRS: [&str; 3] = [
+-    "/usr/local/lib/python3.12/site-packages",
+-    "/usr/lib/python3/dist-packages",
+-    "/usr/lib/python3.12/site-packages",
+-];
+-
+ /// Returns a set containing all available IANA time zones keys.
+ fn available_iana_timezones_impl(py: Python<'_>) -> PyResult<Bound<'_, PySet>> {
+     let mut zones: Vec<String> = Vec::new();
+-    for site in TZDATA_DIRS {
+-        let path = Path::new(site).join("tzdata").join("zones");
+-        let Ok(bytes) = std::fs::read(&path) else {
+-            continue;
+-        };
+-        if let Ok(text) = String::from_utf8(bytes) {
+-            for line in text.lines() {
+-                let l = line.trim();
+-                if !l.is_empty() && !zones.iter().any(|z| z == l) {
+-                    zones.push(l.to_string());
++    match super::tzdata_impl::load_tzdata_keys(py) {
++        Ok(keys) => {
++            for k in keys.try_iter()? {
++                let k: String = k?.extract()?;
++                if !zones.contains(&k) {
++                    zones.push(k);
+                 }
+             }
+         }
+-        break;
++        Err(e) if e.is_instance_of::<pyo3::exceptions::PyImportError>(py) => {}
++        Err(e) => return Err(e),
+     }
+     for root in tzpath(py) {
+         let root_path = PathBuf::from(&root);
+@@ -489,6 +353,85 @@ struct Handle {
      data: TzData,
  }
  
@@ -1054,7 +1332,7 @@ index 7b380af..bb14606 100644
  static CLASS: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
  static UNPICKLE: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
  
-@@ -990,6 +1069,7 @@ fn build_class(py: Python<'_>) -> PyResult<Obj<'_>> {
+@@ -990,6 +933,7 @@ fn build_class(py: Python<'_>) -> PyResult<Obj<'_>> {
          ),
      )?;
      set("key", property(py, "tzfile.key", tz_key))?;
@@ -1062,7 +1340,7 @@ index 7b380af..bb14606 100644
      set(
          "is_ambiguous",
          method(
-@@ -1073,6 +1153,8 @@ pub fn populate(tz: &Bound<'_, PyModule>, tz_tz: &Bound<'_, PyModule>) -> PyResu
+@@ -1073,10 +1017,10 @@ pub fn populate(tz: &Bound<'_, PyModule>, tz_tz: &Bound<'_, PyModule>) -> PyResu
      let _ = UNPICKLE.set(py, unpickle.clone().into_any().unbind());
      tzfile_mod.add("tzfile", &cls)?;
      tzfile_mod.add("_unpickle", &unpickle)?;
@@ -1070,15 +1348,51 @@ index 7b380af..bb14606 100644
 +    tzfile_mod.add_class::<PyTtinfo>()?;
      tz.add("_tzfile", &tzfile_mod)?;
  
-     reset_from_env(py, 2)?;
-@@ -1131,6 +1213,26 @@ pub fn populate(tz: &Bound<'_, PyModule>, tz_tz: &Bound<'_, PyModule>) -> PyResu
+-    reset_from_env(py, 2)?;
+-
+     let warn_ns = PyDict::new(py);
+     warn_ns.set_item("__module__", "dateutil.tz.tz")?;
+     warn_ns.set_item(
+@@ -1090,17 +1034,8 @@ pub fn populate(tz: &Bound<'_, PyModule>, tz_tz: &Bound<'_, PyModule>) -> PyResu
+         warn_ns,
+     ))?;
+ 
+-    let reset = PyCFunction::new_closure(
+-        py,
+-        Some(c"reset_tzpath"),
+-        None,
+-        |args: &Bound<'_, PyTuple>, kw: Option<&Bound<'_, PyDict>>| -> PyResult<Py<PyAny>> {
+-            let vals = bind("reset_tzpath", &["to"], 0, args, kw)?;
+-            reset_tzpath_impl(args.py(), opt(&vals, 0).cloned())?;
+-            Ok(args.py().None())
+-        },
+-    )?;
+-    reset.setattr("__module__", "zoneinfo._tzpath").ok();
++    let zoneinfo = py.import("zoneinfo")?;
++    let reset = zoneinfo.getattr("reset_tzpath")?;
+     let avail = PyCFunction::new_closure(
+         py,
+         Some(c"available_iana_timezones"),
+@@ -1119,7 +1054,7 @@ pub fn populate(tz: &Bound<'_, PyModule>, tz_tz: &Bound<'_, PyModule>) -> PyResu
+         None,
+         |args: &Bound<'_, PyTuple>, _kw: Option<&Bound<'_, PyDict>>| -> PyResult<Py<PyAny>> {
+             let name: String = args.get_item(0)?.extract()?;
+-            Ok(tz_getattr(args.py(), &name)?.unbind())
++            Ok(tz_getattr(args.py(), "dateutil.tz", &name)?.unbind())
+         },
+     )?;
+ 
+@@ -1131,6 +1066,29 @@ pub fn populate(tz: &Bound<'_, PyModule>, tz_tz: &Bound<'_, PyModule>) -> PyResu
          m.add("available_iana_timezones", &avail)?;
      }
      tz.add("reset_tzpath", &reset)?;
 +    // `dateutil.tz._tzpath`: a thin module over the zoneinfo helpers, as in the original.
 +    let tzpath_mod = PyModule::new(py, "dateutil.tz._tzpath")?;
 +    tzpath_mod.add("reset_tzpath", &reset)?;
-+    tzpath_mod.add("InvalidTZPathWarning", invalid_tzpath_warning(py)?)?;
++    tzpath_mod.add(
++        "InvalidTZPathWarning",
++        zoneinfo.getattr("InvalidTZPathWarning")?,
++    )?;
 +    let tzpath_getattr = PyCFunction::new_closure(
 +        py,
 +        Some(c"__getattr__"),
@@ -1086,7 +1400,7 @@ index 7b380af..bb14606 100644
 +        |args: &Bound<'_, PyTuple>, _kw: Option<&Bound<'_, PyDict>>| -> PyResult<Py<PyAny>> {
 +            let name: String = args.get_item(0)?.extract()?;
 +            if name == "TZPATH" {
-+                return Ok(tz_getattr(args.py(), &name)?.unbind());
++                return Ok(tz_getattr(args.py(), "dateutil.tz._tzpath", &name)?.unbind());
 +            }
 +            Err(pyo3::exceptions::PyAttributeError::new_err(format!(
 +                "Module 'dateutil.tz._tzpath' has no attribute '{name}'"
@@ -1099,10 +1413,81 @@ index 7b380af..bb14606 100644
      Ok(())
  }
 diff --git a/crates/dateutil-port-py/src/mods/tz_parser.rs b/crates/dateutil-port-py/src/mods/tz_parser.rs
-index 16cb8a7..69af082 100644
+index 16cb8a7..6b84e24 100644
 --- a/crates/dateutil-port-py/src/mods/tz_parser.rs
 +++ b/crates/dateutil-port-py/src/mods/tz_parser.rs
-@@ -711,7 +711,9 @@ pub fn populate(tz: &Bound<'_, PyModule>, tz_tz: &Bound<'_, PyModule>) -> PyResu
+@@ -357,10 +357,6 @@ fn is_file(p: &str) -> bool {
+     !p.contains('\0') && std::fs::metadata(p).is_ok_and(|m| m.is_file())
+ }
+ 
+-fn is_dir(p: &str) -> bool {
+-    !p.contains('\0') && std::fs::metadata(p).is_ok_and(|m| m.is_dir())
+-}
+-
+ fn join(base: &str, name: &str) -> String {
+     if name.starts_with('/') {
+         name.to_string()
+@@ -408,32 +404,6 @@ fn is_os_or_value(py: Python<'_>, e: &PyErr) -> bool {
+     e.is_instance_of::<PyOSError>(py) || e.is_instance_of::<PyValueError>(py)
+ }
+ 
+-const TZDATA_ROOTS: [&str; 3] = [
+-    "/usr/local/lib/python3.12/site-packages",
+-    "/usr/lib/python3/dist-packages",
+-    "/usr/lib/python3.12/site-packages",
+-];
+-
+-/// `_tzdata_impl._load_tzdata(key)` as a path, `None` for `TZFileNotFound`.
+-fn tzdata_path(key: &str) -> Option<String> {
+-    let comps: Vec<&str> = key.split('/').collect();
+-    if comps.iter().any(|c| matches!(*c, "" | "." | "..")) {
+-        return None;
+-    }
+-    for root in TZDATA_ROOTS {
+-        let base = join(root, "tzdata/zoneinfo");
+-        if !is_dir(&base) {
+-            continue;
+-        }
+-        let p = join(&base, key);
+-        if is_file(&p) {
+-            return Some(p);
+-        }
+-        return None;
+-    }
+-    None
+-}
+-
+ fn nocache_impl<'py>(py: Python<'py>, name: Option<Obj<'py>>) -> PyResult<Obj<'py>> {
+     let c = tz_classes(py)?;
+     let mut name: Obj<'py> = name.unwrap_or_else(|| none(py));
+@@ -538,21 +508,14 @@ fn nocache_impl<'py>(py: Python<'py>, name: Option<Obj<'py>>) -> PyResult<Obj<'p
+         candidates.push(nm.replace(' ', "_"));
+     }
+     for cand in candidates {
+-        let Some(p) = tzdata_path(&cand) else {
+-            continue;
+-        };
+-        let f = match builtin(py, "open")?.call1((p, "rb")) {
++        let cand = PyString::new(py, &cand).into_any();
++        let f = match super::tzdata_impl::load_tzdata(py, &cand) {
+             Ok(f) => f,
+-            Err(e) if is_os_or_value(py, &e) => continue,
++            Err(e) if e.is_instance_of::<PyValueError>(py) => continue,
+             Err(e) => return Err(e),
+         };
+-        let r = call_tzfile(py, &f, Some(&name));
+-        let closed = f.call_method0("close");
+-        match r {
+-            Ok(t) => {
+-                closed?;
+-                return Ok(t);
+-            }
++        match super::tzdata_impl::with_context(&f, |stream| call_tzfile(py, stream, Some(&name))) {
++            Ok(t) => return Ok(t),
+             Err(e) if e.is_instance_of::<PyValueError>(py) => {}
+             Err(e) => return Err(e),
+         }
+@@ -711,7 +674,9 @@ pub fn populate(tz: &Bound<'_, PyModule>, tz_tz: &Bound<'_, PyModule>) -> PyResu
          m.add("tzstr", stored(py, &TZSTR)?)?;
          m.add("gettz", &gettz)?;
      }
@@ -1115,92 +1500,224 @@ index 16cb8a7..69af082 100644
  }
 diff --git a/crates/dateutil-port-py/src/mods/tzdata_impl.rs b/crates/dateutil-port-py/src/mods/tzdata_impl.rs
 new file mode 100644
-index 0000000..8deb74b
+index 0000000..86d105d
 --- /dev/null
 +++ b/crates/dateutil-port-py/src/mods/tzdata_impl.rs
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,382 @@
 +//! `dateutil._tzdata_impl` and `dateutil._version`.
 +//!
-+//! The `importlib.resources` lookups of the original are done on the `tzdata` package's
-+//! files directly, because the import machinery isn't available to this layer.
-+use super::zoneinfo::tzdata_dir;
-+use pyo3::exceptions::{PyIsADirectoryError, PyModuleNotFoundError};
++//! The resource lookups go through `importlib.resources`, as in the original, so that a
++//! blocked or missing `tzdata` package behaves the same.
++use super::tz_core::{star_method, Obj};
++use pyo3::exceptions::{
++    PyFileNotFoundError, PyImportError, PyIsADirectoryError, PyModuleNotFoundError, PyTypeError,
++    PyUnicodeEncodeError, PyValueError,
++};
 +use pyo3::prelude::*;
-+use pyo3::types::{PyDict, PyModule, PyTuple, PyType};
-+use std::path::PathBuf;
++use pyo3::types::{PyCFunction, PyDict, PyList, PyModule, PyString, PyTuple, PyType};
++use std::path::{Path, PathBuf};
++use std::sync::Mutex;
 +
-+/// Directory of a `tzdata[.sub.package]` package, or the error the import would raise.
-+fn package_dir(package: &str) -> PyResult<PathBuf> {
-+    let mut parts = package.split('.');
-+    let missing = || PyModuleNotFoundError::new_err(format!("No module named '{package}'"));
-+    if parts.next() != Some("tzdata") {
-+        return Err(missing());
++static IMPL: Mutex<Option<Py<PyModule>>> = Mutex::new(None);
++
++/// `dateutil._tzdata_impl._load_tzdata`, looked up on the module at call time.
++pub(crate) fn load_tzdata<'py>(py: Python<'py>, key: &Obj<'py>) -> PyResult<Obj<'py>> {
++    let module = {
++        let guard = IMPL
++            .lock()
++            .map_err(|_| PyValueError::new_err("_tzdata_impl lock poisoned"))?;
++        guard.as_ref().map(|m| m.clone_ref(py))
++    };
++    match module {
++        Some(m) => m.bind(py).getattr("_load_tzdata")?.call1((key,)),
++        None => Err(PyTypeError::new_err("dateutil is not initialised")),
 +    }
-+    let mut dir = PathBuf::from(tzdata_dir().ok_or_else(missing)?);
-+    for part in parts {
-+        dir.push(part);
-+        if !dir.is_dir() {
-+            return Err(missing());
-+        }
-+    }
-+    Ok(dir)
 +}
 +
-+fn open_resource<'py>(
++/// `dateutil._tzdata_impl._load_tzdata_keys()`.
++pub(crate) fn load_tzdata_keys<'py>(py: Python<'py>) -> PyResult<Obj<'py>> {
++    let module = {
++        let guard = IMPL
++            .lock()
++            .map_err(|_| PyValueError::new_err("_tzdata_impl lock poisoned"))?;
++        guard.as_ref().map(|m| m.clone_ref(py))
++    };
++    match module {
++        Some(m) => m.bind(py).getattr("_load_tzdata_keys")?.call0(),
++        None => Err(PyTypeError::new_err("dateutil is not initialised")),
++    }
++}
++
++/// `with ctx as value: body(value)`.
++pub(crate) fn with_context<'py, T>(
++    ctx: &Obj<'py>,
++    body: impl FnOnce(&Obj<'py>) -> PyResult<T>,
++) -> PyResult<T> {
++    let py = ctx.py();
++    let exit = ctx.get_type().getattr("__exit__")?;
++    let value = ctx.get_type().getattr("__enter__")?.call1((ctx,))?;
++    match body(&value) {
++        Ok(r) => {
++            exit.call1((ctx, py.None(), py.None(), py.None()))?;
++            Ok(r)
++        }
++        Err(e) => {
++            let ty = e.get_type(py);
++            let val = e.value(py).clone();
++            let tb = e.traceback(py);
++            let suppress = exit.call1((ctx, ty, val, tb))?.is_truthy()?;
++            if suppress {
++                Err(PyValueError::new_err("exception suppressed by __exit__"))
++            } else {
++                Err(e)
++            }
++        }
++    }
++}
++
++/// The directory of a `tzdata[.sub.package]` package, found through the real `tzdata` module
++/// (so a blocked or missing `tzdata` raises the import error). `None` for other packages.
++fn tzdata_package_dir(py: Python<'_>, package: &Obj<'_>) -> PyResult<Option<PathBuf>> {
++    let Ok(name) = package.extract::<String>() else {
++        return Ok(None);
++    };
++    let mut parts = name.split('.');
++    if parts.next() != Some("tzdata") {
++        return Ok(None);
++    }
++    let tzdata = py.import("tzdata")?;
++    let first = tzdata
++        .getattr("__path__")?
++        .try_iter()?
++        .next()
++        .transpose()?
++        .map(|p| p.extract::<String>())
++        .transpose()?;
++    let missing =
++        |prefix: &str| PyModuleNotFoundError::new_err(format!("No module named '{prefix}'"));
++    let mut dir = PathBuf::from(first.ok_or_else(|| missing("tzdata"))?);
++    let mut prefix = String::from("tzdata");
++    for part in parts {
++        dir.push(part);
++        prefix.push('.');
++        prefix.push_str(part);
++        if !dir.is_dir() {
++            return Err(missing(&prefix));
++        }
++    }
++    Ok(Some(dir))
++}
++
++fn open_in_dir<'py>(
 +    py: Python<'py>,
-+    package: &str,
-+    resource: &str,
-+    mode: &str,
-+) -> PyResult<Bound<'py, PyAny>> {
-+    let path = package_dir(package)?.join(resource);
++    dir: &Path,
++    resource: &Obj<'py>,
++    text: bool,
++) -> PyResult<Obj<'py>> {
++    let resource: String = resource.extract()?;
++    let path = dir.join(&resource);
 +    if path.is_dir() {
 +        return Err(PyIsADirectoryError::new_err(format!(
 +            "[Errno 21] Is a directory: '{}'",
 +            path.display()
 +        )));
 +    }
-+    let kwargs = PyDict::new(py);
-+    if mode == "r" {
++    let open = py.import("builtins")?.getattr("open")?;
++    let path = path.to_string_lossy().into_owned();
++    if text {
++        let kwargs = PyDict::new(py);
 +        kwargs.set_item("encoding", "utf-8")?;
++        open.call((path, "r"), Some(&kwargs))
++    } else {
++        open.call1((path, "rb"))
 +    }
-+    py.import("builtins")?
-+        .getattr("open")?
-+        .call((path.to_string_lossy().into_owned(), mode), Some(&kwargs))
 +}
 +
-+#[pyfunction]
-+fn _open_binary<'py>(
++fn files<'py>(py: Python<'py>, package: &Obj<'py>) -> PyResult<Obj<'py>> {
++    py.import("importlib.resources")?
++        .getattr("files")?
++        .call1((package,))
++}
++
++fn open_text<'py>(py: Python<'py>, package: &Obj<'py>, resource: &Obj<'py>) -> PyResult<Obj<'py>> {
++    if let Some(dir) = tzdata_package_dir(py, package)? {
++        return open_in_dir(py, &dir, resource, true);
++    }
++    let kwargs = PyDict::new(py);
++    kwargs.set_item("encoding", "utf-8")?;
++    files(py, package)?
++        .call_method1("joinpath", (resource,))?
++        .call_method("open", ("r",), Some(&kwargs))
++}
++
++fn open_binary<'py>(
 +    py: Python<'py>,
-+    package: &str,
-+    resource: &str,
-+) -> PyResult<Bound<'py, PyAny>> {
-+    open_resource(py, package, resource, "rb")
++    package: &Obj<'py>,
++    resource: &Obj<'py>,
++) -> PyResult<Obj<'py>> {
++    if let Some(dir) = tzdata_package_dir(py, package)? {
++        return open_in_dir(py, &dir, resource, false);
++    }
++    files(py, package)?
++        .call_method1("joinpath", (resource,))?
++        .call_method1("open", ("rb",))
 +}
 +
-+#[pyfunction]
-+fn _open_text<'py>(py: Python<'py>, package: &str, resource: &str) -> PyResult<Bound<'py, PyAny>> {
-+    open_resource(py, package, resource, "r")
++fn is_package_directory<'py>(
++    py: Python<'py>,
++    package: &Obj<'py>,
++    resource: &Obj<'py>,
++) -> PyResult<bool> {
++    let r = match tzdata_package_dir(py, package) {
++        Ok(Some(dir)) => resource.extract::<String>().map(|r| dir.join(r).is_dir()),
++        Ok(None) => files(py, package)
++            .and_then(|f| f.call_method1("joinpath", (resource,)))
++            .and_then(|f| f.call_method0("is_dir"))
++            .and_then(|b| b.is_truthy()),
++        Err(e) => Err(e),
++    };
++    match r {
++        Err(e) if e.is_instance_of::<PyImportError>(py) => Ok(false),
++        other => other,
++    }
 +}
 +
-+#[pyfunction]
-+fn _load_tzdata_keys() -> PyResult<Vec<String>> {
-+    let missing = || PyModuleNotFoundError::new_err("No module named 'tzdata'");
-+    let dir = tzdata_dir().ok_or_else(missing)?;
-+    let text = std::fs::read_to_string(PathBuf::from(dir).join("zones"))
-+        .map_err(|e| pyo3::exceptions::PyFileNotFoundError::new_err(e.to_string()))?;
-+    Ok(text
-+        .lines()
-+        .map(|l| l.trim().to_string())
-+        .filter(|l| !l.is_empty())
-+        .collect())
++fn closure<'py>(
++    module: &Bound<'py, PyModule>,
++    name: &'static std::ffi::CStr,
++    f: impl for<'a> Fn(&Bound<'a, PyTuple>) -> PyResult<Py<PyAny>> + Send + Sync + 'static,
++) -> PyResult<()> {
++    let func = PyCFunction::new_closure(
++        module.py(),
++        Some(name),
++        None,
++        move |args: &Bound<'_, PyTuple>, kw: Option<&Bound<'_, PyDict>>| -> PyResult<Py<PyAny>> {
++            if kw.is_some_and(|k| !k.is_empty()) {
++                return Err(PyTypeError::new_err(format!(
++                    "{}() takes no keyword arguments",
++                    name.to_string_lossy()
++                )));
++            }
++            f(args)
++        },
++    )?;
++    func.setattr("__module__", "dateutil._tzdata_impl")?;
++    module.add(name.to_string_lossy().as_ref(), func)
++}
++
++fn two_args<'py>(fname: &str, args: &Bound<'py, PyTuple>) -> PyResult<(Obj<'py>, Obj<'py>)> {
++    if args.len() != 2 {
++        return Err(PyTypeError::new_err(format!(
++            "{fname}() takes 2 positional arguments but {} were given",
++            args.len()
++        )));
++    }
++    Ok((args.get_item(0)?, args.get_item(1)?))
 +}
 +
 +/// Build `dateutil._tzdata_impl`.
 +pub fn populate_impl(module: &Bound<'_, PyModule>) -> PyResult<()> {
 +    let py = module.py();
-+    module.add_function(wrap_pyfunction!(_open_binary, module)?)?;
-+    module.add_function(wrap_pyfunction!(_open_text, module)?)?;
-+    module.add_function(wrap_pyfunction!(_load_tzdata_keys, module)?)?;
 +    let ve = py.import("builtins")?.getattr("ValueError")?;
 +    let ns = PyDict::new(py);
 +    ns.set_item("__module__", "dateutil._tzdata_impl")?;
@@ -1208,10 +1725,147 @@ index 0000000..8deb74b
 +        "__doc__",
 +        "Indicates that a time zone file isn't present in tzdata.",
 +    )?;
++    ns.set_item(
++        "__init__",
++        star_method(py, |slf, args, kwargs| {
++            let py = slf.py();
++            let Some(msg) = args.iter().next() else {
++                return Err(PyTypeError::new_err(
++                    "TZFileNotFound.__init__() missing 1 required positional argument: 'msg'",
++                ));
++            };
++            let mut zone_key = None;
++            if let Some(kw) = kwargs {
++                for (k, val) in kw.iter() {
++                    if k.extract::<String>().is_ok_and(|k| k == "zone_key") {
++                        zone_key = Some(val);
++                    } else {
++                        return Err(PyTypeError::new_err(format!(
++                            "TZFileNotFound.__init__() got an unexpected keyword argument {}",
++                            k.repr()?
++                        )));
++                    }
++                }
++            }
++            let Some(zone_key) = zone_key else {
++                return Err(PyTypeError::new_err(
++                    "TZFileNotFound.__init__() missing 1 required keyword-only argument: 'zone_key'",
++                ));
++            };
++            let text = msg.call_method1("__mod__", (&zone_key,))?;
++            let mut rest: Vec<Obj<'_>> = vec![slf.clone(), text];
++            rest.extend(args.iter().skip(1));
++            let base = py.import("builtins")?.getattr("ValueError")?;
++            base.getattr("__init__")?
++                .call1(PyTuple::new(py, rest)?)?;
++            slf.setattr("zone_key", zone_key)?;
++            Ok(py.None().into_bound(py))
++        })?,
++    )?;
 +    let cls = py
 +        .get_type::<PyType>()
 +        .call1(("TZFileNotFound", PyTuple::new(py, [ve])?, ns))?;
-+    module.add("TZFileNotFound", cls)?;
++    module.add("TZFileNotFound", &cls)?;
++
++    closure(module, c"_open_text", |args| {
++        let py = args.py();
++        let (p, r) = two_args("_open_text", args)?;
++        Ok(open_text(py, &p, &r)?.unbind())
++    })?;
++    closure(module, c"_open_binary", |args| {
++        let py = args.py();
++        let (p, r) = two_args("_open_binary", args)?;
++        Ok(open_binary(py, &p, &r)?.unbind())
++    })?;
++    closure(module, c"_is_package_directory", |args| {
++        let py = args.py();
++        let (p, r) = two_args("_is_package_directory", args)?;
++        Ok(is_package_directory(py, &p, &r)?
++            .into_pyobject(py)?
++            .to_owned()
++            .into_any()
++            .unbind())
++    })?;
++    let cls_ref = cls.clone().unbind();
++    closure(module, c"_load_tzdata", move |args| {
++        let py = args.py();
++        if args.len() != 1 {
++            return Err(PyTypeError::new_err(format!(
++                "_load_tzdata() takes 1 positional argument but {} were given",
++                args.len()
++            )));
++        }
++        let key = args.get_item(0)?;
++        let not_found = |key: &Obj<'_>| -> PyResult<PyErr> {
++            let kw = PyDict::new(py);
++            kw.set_item("zone_key", key)?;
++            let exc = cls_ref
++                .bind(py)
++                .call(("Time zone not found: %s",), Some(&kw))?;
++            Ok(PyErr::from_value(exc))
++        };
++        let components = key.call_method1("split", ("/",))?;
++        let list = components.cast::<PyList>()?;
++        let n = list.len();
++        let last = list.get_item(n - 1)?;
++        let mut package: Vec<Obj<'_>> = vec![PyString::new(py, "tzdata.zoneinfo").into_any()];
++        package.extend(list.iter().take(n - 1));
++        let package_name =
++            PyString::new(py, ".").call_method1("join", (PyList::new(py, package)?,))?;
++        let mut bad = false;
++        for c in list.iter() {
++            if c.eq("")? || c.eq(".")? || c.eq("..")? {
++                bad = true;
++                break;
++            }
++        }
++        if bad || is_package_directory(py, &package_name, &last)? {
++            return Err(not_found(&key)?);
++        }
++        match open_binary(py, &package_name, &last) {
++            Ok(f) => Ok(f.unbind()),
++            Err(e)
++                if e.is_instance_of::<PyImportError>(py)
++                    || e.is_instance_of::<PyFileNotFoundError>(py)
++                    || e.is_instance_of::<PyUnicodeEncodeError>(py)
++                    || e.is_instance_of::<PyIsADirectoryError>(py)
++                    || e.is_instance_of::<PyValueError>(py) =>
++            {
++                let err = not_found(&key)?;
++                err.set_cause(py, None);
++                Err(err)
++            }
++            Err(e) => Err(e),
++        }
++    })?;
++    closure(module, c"_load_tzdata_keys", |args| {
++        let py = args.py();
++        if !args.is_empty() {
++            return Err(PyTypeError::new_err(format!(
++                "_load_tzdata_keys() takes 0 positional arguments but {} were given",
++                args.len()
++            )));
++        }
++        let f = open_text(
++            py,
++            &PyString::new(py, "tzdata").into_any(),
++            &PyString::new(py, "zones").into_any(),
++        )?;
++        let out = with_context(&f, |f| {
++            let mut keys: Vec<Obj<'_>> = Vec::new();
++            for line in f.try_iter()? {
++                let stripped = line?.call_method0("strip")?;
++                if stripped.is_truthy()? {
++                    keys.push(stripped);
++                }
++            }
++            Ok(PyList::new(py, keys)?.into_any().unbind())
++        })?;
++        Ok(out)
++    })?;
++    if let Ok(mut g) = IMPL.lock() {
++        *g = Some(module.clone().unbind());
++    }
 +    Ok(())
 +}
 +
@@ -1233,19 +1887,121 @@ index 0000000..8deb74b
 +    Ok(())
 +}
 diff --git a/crates/dateutil-port-py/src/mods/zoneinfo.rs b/crates/dateutil-port-py/src/mods/zoneinfo.rs
-index c10cdc8..e1f1cf1 100644
+index c10cdc8..56180d2 100644
 --- a/crates/dateutil-port-py/src/mods/zoneinfo.rs
 +++ b/crates/dateutil-port-py/src/mods/zoneinfo.rs
-@@ -38,7 +38,7 @@ fn zif_new<'py>(py: Python<'py>) -> PyResult<Obj<'py>> {
+@@ -18,11 +18,16 @@ const METADATA_FN: &str = "METADATA";
+ 
+ static ZIF_CLS: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+ 
+-const TZDATA_ROOTS: [&str; 3] = [
+-    "/usr/local/lib/python3.12/site-packages",
+-    "/usr/lib/python3/dist-packages",
+-    "/usr/lib/python3.12/site-packages",
+-];
++/// The `DeprecationWarning` of importing `dateutil.zoneinfo`.
++pub(crate) fn warn_deprecated_import(py: Python<'_>, stacklevel: i32) -> PyResult<()> {
++    let cat = py.get_type::<pyo3::exceptions::PyDeprecationWarning>();
++    PyErr::warn(
++        py,
++        &cat,
++        c"The `dateutil.zoneinfo` module has been replaced with a wrapper around the tzdata package, and its use is deprecated, to be removed in a future version. Use the standard library module `zoneinfo` or `dateutil.tz` instead.",
++        stacklevel,
++    )
++}
+ 
+ fn warn(py: Python<'_>, msg: &str) -> PyResult<()> {
+     let cat = py.get_type::<pyo3::exceptions::PyDeprecationWarning>();
+@@ -37,29 +42,6 @@ fn zif_new<'py>(py: Python<'py>) -> PyResult<Obj<'py>> {
+     }
  }
  
- /// The `tzdata` package directory, if installed.
+-/// The `tzdata` package directory, if installed.
 -fn tzdata_dir() -> Option<String> {
-+pub(crate) fn tzdata_dir() -> Option<String> {
-     TZDATA_ROOTS
-         .iter()
-         .map(|r| format!("{r}/tzdata"))
-@@ -399,14 +399,13 @@ pub fn populate(module: &Bound<'_, PyModule>) -> PyResult<()> {
+-    TZDATA_ROOTS
+-        .iter()
+-        .map(|r| format!("{r}/tzdata"))
+-        .find(|d| std::path::Path::new(d).join("__init__.py").is_file())
+-}
+-
+-/// `tzdata.IANA_VERSION`, read from the package's `__init__.py`.
+-fn iana_version(dir: &str) -> Option<String> {
+-    let text = std::fs::read_to_string(format!("{dir}/__init__.py")).ok()?;
+-    text.lines().find_map(|l| {
+-        let rest = l
+-            .trim()
+-            .strip_prefix("IANA_VERSION")?
+-            .trim_start()
+-            .strip_prefix('=')?;
+-        let v = rest.trim();
+-        let q = v.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+-        Some(v.trim_matches(q).to_string())
+-    })
+-}
+-
+ fn zoneinfofile_init<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py>> {
+     let slf = v(a, 0)?;
+     match a.get(1).and_then(|o| o.as_ref()) {
+@@ -71,38 +53,33 @@ fn zoneinfofile_init<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py
+ 
+ fn eager_load<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py>> {
+     let slf = v(a, 0)?;
+-    let Some(dir) = tzdata_dir() else {
+-        return Err(PyImportError::new_err(
+-            "The tzdata module is required to use ZoneInfoFile; either add a dependency on tzdata or migrate away from dateutil.zoneinfo.",
+-        ));
+-    };
+-    let builtins = py.import("builtins")?;
+-    let open = builtins.getattr("open")?;
+-    let zones_txt: String = {
+-        let f = open.call1((format!("{dir}/zones"), "r", -1, "utf-8"))?;
+-        let r = f.call_method0("read");
+-        f.call_method0("close")?;
+-        r?.extract()?
++    let tzdata = match py.import("tzdata") {
++        Ok(m) => m,
++        Err(e) if e.is_instance_of::<PyImportError>(py) => {
++            let err = PyImportError::new_err(
++                "The tzdata module is required to use ZoneInfoFile; either add a dependency on tzdata or migrate away from dateutil.zoneinfo.",
++            );
++            err.set_cause(py, Some(e));
++            return Err(err);
++        }
++        Err(e) => return Err(e),
+     };
+-    let keys: Vec<&str> = zones_txt
+-        .lines()
+-        .map(str::trim)
+-        .filter(|l| !l.is_empty())
+-        .collect();
+     let tzfile = tzfile_class(py)?;
+     let zone_dict = PyDict::new(py);
+-    for key in keys {
+-        let f = open.call1((format!("{dir}/zoneinfo/{key}"), "rb"))?;
+-        let kw = PyDict::new(py);
+-        kw.set_item("key", key)?;
+-        let r = tzfile.call((&f,), Some(&kw));
+-        f.call_method0("close")?;
+-        zone_dict.set_item(key, r?)?;
++    for key in super::tzdata_impl::load_tzdata_keys(py)?.try_iter()? {
++        let key = key?;
++        let f = super::tzdata_impl::load_tzdata(py, &key)?;
++        let value = super::tzdata_impl::with_context(&f, |stream| {
++            let kw = PyDict::new(py);
++            kw.set_item("key", &key)?;
++            tzfile.call((stream,), Some(&kw))
++        })?;
++        zone_dict.set_item(&key, value)?;
+     }
+     slf.setattr("zones", zone_dict)?;
+     let md = PyDict::new(py);
+     md.set_item("metadata_version", "3.0")?;
+-    md.set_item("tzversion", iana_version(&dir))?;
++    md.set_item("tzversion", tzdata.getattr("IANA_VERSION")?)?;
+     slf.setattr("metadata", md)?;
+     Ok(none(py))
+ }
+@@ -399,14 +376,13 @@ pub fn populate(module: &Bound<'_, PyModule>) -> PyResult<()> {
  
      // get_zonefile_instance: a callable object so `_cached_instance` can be stored on it.
      let gz_ns = Ns::new(py, "dateutil.zoneinfo", "")?;
@@ -1266,7 +2022,7 @@ index c10cdc8..e1f1cf1 100644
                  Some(n) => n.is_truthy()?,
                  None => false,
              };
-@@ -420,7 +419,7 @@ pub fn populate(module: &Bound<'_, PyModule>) -> PyResult<()> {
+@@ -420,7 +396,7 @@ pub fn populate(module: &Bound<'_, PyModule>) -> PyResult<()> {
                  slf.setattr("_cached_instance", &zif)?;
              }
              Ok(zif)

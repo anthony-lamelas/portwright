@@ -428,3 +428,44 @@ final_parity run cost ~$2.6.
 - 13:20 UTC: resumed with the saved command after the pause. The log says "updated the harness's
   package root in the port", main_integrity passes again, and at 13:22 "final_parity: continuing from
   the last rejected attempt (f1737bc49)", session 59. Keepalive is running; the next fallback is 15:19.
+
+## Final report, third run of final_parity (13:20–15:07 UTC, 2026-12-01)
+
+**Result: still not conforming.** After D7 and H6, final_parity continued from f1737bc and ran twice:
+5 rounds with two arbiter turns (sessions 59–65), then 5 more rounds from the newer kept attempt c995b29
+(sessions 66–70). All were rejected and the run stopped at 15:07 (exit 2). `ports/dateutil` is refreshed:
+CONFORMANCE.md and checks/ from main (d49ea44), and c995b29 as `unmerged-final-attempt.patch`
+(see UNMERGED.md).
+
+**The unmerged attempt (c995b29):** no differences across 119,551 calls, and 4349/4352 upstream tests pass
+(up from 4337). D7 fixed the zoneinfo import, TZPATH and no-tzdata tests. Three remain:
+`test_tzfile::test_gettz_key_outside_tzpath_is_an_error` for `../outside/Outside`,
+`Fictional/../../outside/Outside` and `./../outside/Outside`.
+
+**Held as crucial (security):** these 3 tests check that `gettz` refuses keys that escape TZPATH. The
+original raises through `warnings.filterwarnings('error', ...)`; every debugger since round 1 asks for the
+Python import `warnings`. Python-import approvals must come from the user directly (as for D7), so I
+haven't approved it. If the user approves, the next steps are:
+
+    as-porter .venv/bin/python -m portwright.cli approve --run-dir runs/dateutil --python-import warnings
+    as-porter .venv/bin/python -m portwright.cli decide --run-dir runs/dateutil "Use warnings only for the filterwarnings call dateutil.tz makes so keys outside TZPATH raise, as the original does; all other logic stays in Rust."
+
+  then the saved run command plus `--redo port`.
+
+**Other held items (held.md):** the lib.rs wiring beyond the grant (faithful; a person should confirm), and
+`sys`/`time` imports (still refused under D6/D7; the c995b29 attempt passes without them).
+
+**Main** still has the 17 differences (pickle round trips, TZFILES, easter argument errors,
+relativedelta.__radd__, rrule.__iter__), because no attempt merged. Upstream, holdout, fuzz and 3.13 never
+ran on main.
+
+**Approved differences:** none. The arbiter's two turns in this run approved none.
+
+**Sessions and cost (whole run):** 70 sessions, ~$36.21: porter $16.32, debugger $12.43, test_writer $6.35,
+planner $0.49, arbiter $0.34, domain_reviewer $0.28. This run cost ~$2.6.
+
+**Wall-clock time:** 32h36m for the first run, 2h13m for the second, 1h47m for this one (13:20–15:07,
+after a 2-minute pause for H6).
+
+**Harness bugs fixed on this branch:** H1–H6 (#112–#115, the heartbeat fix, and the package-root refresh,
+labelled #125 here and landing on main as #129).
