@@ -136,3 +136,12 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
   - `plugin.iter_entry_points` returns an empty tuple instead of `EntryPoints`.
   - `process_tokendef` flags are int 8 instead of `re.RegexFlag`.
 - This declines a widening and approves nothing new. The held integrity-gate import item (see the 08:30 entry above) is cleared.
+
+### final_parity passed (2026-12-01 13:39 UTC)
+
+- Debugger round fix-final_parity-1 (session 87) fixed the upstream lexer and formatter lookups, building on e20e1e7.
+- The merged main passes every gate:
+  - integrity, Rust quality, license and build;
+  - differential: no differences across 108,485 calls;
+  - upstream tests: 558/558.
+- The run moved on to harden at 13:39.
