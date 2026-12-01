@@ -174,8 +174,9 @@ class Porter:
 
     def _adopt_package_root(self) -> None:
         """Give a port scaffolded before #120 the harness's package root, so a resumed run
-        can match the original's package root too. It changes nothing a port exposes until
-        the port lists names in __wrapper_names__."""
+        can match the original's package root too, and bring an older copy of it up to date
+        (#129: the streams hook). It changes nothing a port exposes until the port lists
+        names in __wrapper_names__ or defines the hooks."""
         port = self.paths.port
         pyproject = port / "crates" / self.py_crate / "pyproject.toml"
         if not pyproject.is_file() or not (port / ".git").exists():
@@ -183,10 +184,13 @@ class Porter:
         relative = package_root_path(self.py_crate, self.config.module)
         root = port / relative
         text = pyproject.read_text(encoding="utf-8")
-        if root.is_file() and re.search(r"(?m)^python-source\s*=", text):
+        current = package_root(self.config.module)
+        if (root.is_file() and root.read_text(encoding="utf-8") == current
+                and re.search(r"(?m)^python-source\s*=", text)):
             return
+        verb = "update" if root.is_file() else "add"
         root.parent.mkdir(parents=True, exist_ok=True)
-        root.write_text(package_root(self.config.module), encoding="utf-8")
+        root.write_text(current, encoding="utf-8")
         if not re.search(r"(?m)^python-source\s*=", text):
             line = f'python-source = "{PACKAGE_ROOT_DIR}"'
             if re.search(r"(?m)^\[tool\.maturin\][ \t]*$", text):
@@ -197,7 +201,7 @@ class Porter:
         identity = ["-c", "user.name=portwright", "-c", "user.email=portwright@users.noreply.github.com", "-c", "commit.gpgsign=false"]
         changed = [relative, pyproject.relative_to(port).as_posix()]
         subprocess.run(["git", *identity, "add", "--", *changed], cwd=port, check=True, capture_output=True)
-        subprocess.run(["git", *identity, "commit", "-qm", "Portwright: add the package root (#120)"], cwd=port,
+        subprocess.run(["git", *identity, "commit", "-qm", f"Portwright: {verb} the package root (#120, #129)"], cwd=port,
                        check=True, capture_output=True)
         # A frozen pyproject keeps its freeze, at its new contents.
         frozen = {name: hashlib.sha256((port / name).read_bytes()).hexdigest()
