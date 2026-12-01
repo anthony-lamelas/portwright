@@ -413,3 +413,15 @@ final_parity run cost ~$2.6.
   TZPATH and load tzdata resources the way the original does; all other logic stays in Rust."`
 - This narrows D6 for these three modules. sys and time are still not allowed.
 - Then `portwright-start-docker` and the saved run command plus `--redo port`. Keepalive is running.
+- 13:18 UTC: resumed with --redo port. The run continued from f1737bc, but main_integrity failed: main kept
+  #120's package root, and #122 had changed the template. Keepalive also exited at once ("the run ended
+  on purpose (exit 2)"): it read the previous run's state before the new run registered. I restarted it.
+
+### H6 (#125). An outdated package root failed the integrity gate (13:25 UTC)
+- `_adopt_package_root` added the root only when it was missing. I paused the run with `pause`. The
+  fix rewrites an outdated root and commits it on the port's main. The test is in
+  tests/test_package_root.py; it fails on the old code, and all 12 tests in the file pass. The tests
+  ran through `as-porter`, after returning the root-owned target/pytest-tmp to ubuntu.
+- The fix rounds rebase each attempt onto main before the gate, so attempts get the refreshed root.
+  A debugger previewing in its own workspace may still see the old root flagged until its attempt is
+  rebased.
