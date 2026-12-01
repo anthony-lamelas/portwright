@@ -39,6 +39,7 @@ def main() -> int:
         module=config["module"], lib=config["lib"], core_crate=config["core_crate"], py_crate=config["py_crate"],
         reference=reference, checks="/work/checks", tests_visible="/work/upstream/tests",
         approved_differences=config.get("approved_differences", []), approved_crates=config.get("approved_crates", []),
+        approved_imports=config.get("approved_imports", []),
         shared=config.get("shared", {}), strict_bindings=config.get("strict_bindings", False),
         strict_pyo3=config.get("strict_pyo3", False),
     )

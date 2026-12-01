@@ -30,7 +30,7 @@ from portwright.gates.upstream_tests import absolutize_package_imports, strip_ho
 from portwright.intake import write_build_time_files
 from portwright.manifest import extract_api, raise_only_api
 from portwright.report import write_report
-from portwright.scaffold import crate_names, init_repo, write_scaffold
+from portwright.scaffold import PACKAGE_ROOT_DIR, crate_names, init_repo, package_root, package_root_path, write_scaffold
 from portwright.scheduler import (
     BLOCKED, CONFLICT, MERGED, RETRY, MergeResult, TaskBoard, Workspaces, recover_landed, run_board,
 )
@@ -155,6 +155,7 @@ class Porter:
 
     def run(self) -> dict:
         """Run every unfinished phase. Safe to call again after any interruption."""
+        self._adopt_package_root()
         for phase in PHASES:
             state = self.run_state.read()
             if phase in state["phases_done"]:
@@ -171,11 +172,54 @@ class Porter:
             self.run_state.update(lambda d: d["phases_done"].append(phase))
         return self.run_state.read()
 
+    def _adopt_package_root(self) -> None:
+        """Give a port scaffolded before #120 the harness's package root, so a resumed run
+        can match the original's package root too. It changes nothing a port exposes until
+        the port lists names in __wrapper_names__."""
+        port = self.paths.port
+        pyproject = port / "crates" / self.py_crate / "pyproject.toml"
+        if not pyproject.is_file() or not (port / ".git").exists():
+            return
+        relative = package_root_path(self.py_crate, self.config.module)
+        root = port / relative
+        text = pyproject.read_text(encoding="utf-8")
+        if root.is_file() and re.search(r"(?m)^python-source\s*=", text):
+            return
+        root.parent.mkdir(parents=True, exist_ok=True)
+        root.write_text(package_root(self.config.module), encoding="utf-8")
+        if not re.search(r"(?m)^python-source\s*=", text):
+            line = f'python-source = "{PACKAGE_ROOT_DIR}"'
+            if re.search(r"(?m)^\[tool\.maturin\][ \t]*$", text):
+                text = re.sub(r"(?m)^(\[tool\.maturin\][ \t]*)$", lambda m: m.group(1) + "\n" + line, text, count=1)
+            else:
+                text = text.rstrip("\n") + f"\n\n[tool.maturin]\n{line}\n"
+            pyproject.write_text(text, encoding="utf-8")
+        identity = ["-c", "user.name=portwright", "-c", "user.email=portwright@users.noreply.github.com", "-c", "commit.gpgsign=false"]
+        changed = [relative, pyproject.relative_to(port).as_posix()]
+        subprocess.run(["git", *identity, "add", "--", *changed], cwd=port, check=True, capture_output=True)
+        subprocess.run(["git", *identity, "commit", "-qm", "Portwright: add the package root (#120)"], cwd=port,
+                       check=True, capture_output=True)
+        # A frozen pyproject keeps its freeze, at its new contents.
+        frozen = {name: hashlib.sha256((port / name).read_bytes()).hexdigest()
+                  for name in changed if name in self.run_state.read().get("shared", {})}
+        if frozen:
+            self.run_state.update(lambda d: d["shared"].update(frozen))
+        self._log(f"  added the harness's package root to the port ({relative})")
+
     def redo_from(self, phase: str) -> None:
         """Forget that ``phase`` and every later phase ran, so the next run does them again."""
         if phase not in PHASES:
             raise ValueError(f"unknown phase {phase!r}; phases are {', '.join(PHASES)}")
         later = set(PHASES[PHASES.index(phase):])
+        # A run from before #121 that stopped because a fix loop ran out of rounds: its last
+        # rejected attempt is still kept, so the redone loop starts from it, not from scratch.
+        stopped = self.run_state.read().get("stopped") or ""
+        ran_out = re.match(r"(\S+) still failing after \d+ rounds", stopped)
+        if ran_out and ran_out.group(1) not in self.run_state.read().get("fix_carry", {}) and (self.paths.port / ".git").exists():
+            kept = self.workspaces._git("rev-parse", "--verify", "-q", "refs/portwright/last-rejected", check=False)
+            if kept.returncode == 0 and kept.stdout.strip():
+                self._save_carry(ran_out.group(1), kept.stdout.strip(),
+                                 "Before the run stopped, this attempt was rejected: " + stopped[len(ran_out.group(0)):][:3000])
         self.run_state.update(lambda d: d.update(phases_done=[p for p in d["phases_done"] if p not in later], stopped=None))
         self._log(f"redo from {phase}, by request")
 
@@ -251,6 +295,7 @@ class Porter:
             locked=locked, shared=state["shared"],
             approved_differences=state["approved_differences"],
             approved_crates=state["approved_crates"],
+            approved_imports=state.get("approved_imports", []),
             strict_bindings=self.config.strict_bindings,
             strict_pyo3=self.config.strict_pyo3,
         )
@@ -286,7 +331,8 @@ class Porter:
             "raise_only": self.raise_only if self.paths.upstream_src.exists() else [],
             "apis": apis, "coverage_minimum": self.config.coverage_minimum,
             "approved_differences": state["approved_differences"],
-            "approved_crates": state["approved_crates"], "shared": state["shared"],
+            "approved_crates": state["approved_crates"], "approved_imports": state.get("approved_imports", []),
+            "shared": state["shared"],
             "strict_bindings": self.config.strict_bindings,
             "strict_pyo3": self.config.strict_pyo3,
         }
@@ -1013,6 +1059,8 @@ class Porter:
         differences and crates, and which files are frozen."""
         state = self.run_state.read()
         basis = {key: state.get(key) for key in ("approved_differences", "approved_crates", "shared")}
+        if state.get("approved_imports"):  # only when set, so older runs keep their fingerprint
+            basis["approved_imports"] = state["approved_imports"]
         return hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()[:16]
 
     def _merge_task(self, task_id: str, workspace: Path, seed: int) -> MergeResult:
@@ -1268,9 +1316,9 @@ class Porter:
     def _fix_until(self, name: str, check, intro: str, *, extended: bool = False) -> Verification:
         """Send failures to a debugger until the check passes or the rounds run out."""
         verdict = check()
-        carried: str | None = None  # the last rejected attempt, so its work isn't redone
+        # The last rejected attempt, so its work isn't redone, even after the run resumes.
+        carried, rejection = self._load_carry(name)
         earlier_requests = {path.name for path in (self.paths.control / "requests").glob("*.json")} if (self.paths.control / "requests").is_dir() else set()
-        rejection = ""
         for round_number in range(1, self.config.fix_rounds + 1):
             if verdict.passed:
                 return verdict
@@ -1289,6 +1337,7 @@ class Porter:
             merged = self.workspaces.merge(task, workspace, lambda path: self._gate_full(path, task))
             if merged.merged:
                 carried, rejection = None, ""
+                self._save_carry(name, None, "")
             else:
                 rejection = merged.detail[-4000:]
                 self._log(f"  rejected {task}: {merged.reason}\n{rejection[-1500:]}")
@@ -1310,6 +1359,7 @@ class Porter:
                     self.workspaces.keep(carried)
                 else:  # a conflict can't be built on, so start again from main
                     carried = None
+                self._save_carry(name, carried, rejection)
             self.workspaces.discard(task)
             resources.remove_tree(self._target(task))
             verdict = check()
@@ -1329,6 +1379,26 @@ class Porter:
         if not verdict.passed:
             raise RunStopped(f"{name} still failing after {self.config.fix_rounds} rounds: {verdict.for_agent()[:1500]}")
         return verdict
+
+    def _save_carry(self, name: str, revision: str | None, rejection: str) -> None:
+        """Remember a fix loop's last rejected attempt, so a resumed run builds on it (#121)."""
+        def save(data):
+            carry = data.setdefault("fix_carry", {})
+            if revision:
+                carry[name] = {"revision": revision, "rejection": rejection[-4000:]}
+            else:
+                carry.pop(name, None)
+        self.run_state.update(save)
+
+    def _load_carry(self, name: str) -> tuple[str | None, str]:
+        saved = self.run_state.read().get("fix_carry", {}).get(name)
+        if not saved:
+            return None, ""
+        exists = self.workspaces._git("cat-file", "-e", f"{saved['revision']}^{{commit}}", check=False).returncode == 0
+        if not exists:
+            return None, ""
+        self._log(f"  {name}: continuing from the last rejected attempt ({saved['revision'][:9]})")
+        return saved["revision"], saved.get("rejection", "")
 
     @staticmethod
     def _signatures(verdict) -> set[str]:

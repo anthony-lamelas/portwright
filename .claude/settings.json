@@ -3,7 +3,12 @@
     "allow": [
       "Bash(as-porter .venv/bin/python -m portwright.cli decide:*)",
       "Bash(as-porter .venv/bin/python -m portwright.cli approve:*)",
-      "Bash(as-porter .venv/bin/python -m portwright.cli grant:*)"
+      "Bash(as-porter .venv/bin/python -m portwright.cli grant:*)",
+      "Bash(as-porter .venv/bin/python -m portwright.cli run:*)",
+      "Bash(nohup setsid as-porter .venv/bin/python -m portwright.cli run:*)",
+      "Bash(.venv/bin/python -m portwright.cli keepalive:*)",
+      "Bash(.venv/bin/python -m portwright.cli pause:*)",
+      "Bash(portwright-start-docker)"
     ]
   }
 }

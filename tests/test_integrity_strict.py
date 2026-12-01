@@ -116,7 +116,9 @@ def test_pyproject_cant_add_python_to_the_wheel(tmp_path, setting):
     pyproject = port / BINDINGS / "pyproject.toml"
     pyproject.write_text(pyproject.read_text() + setting + "\n")
     key = setting.split(" =")[0]
-    assert any(f"[tool.maturin] {key} isn't allowed" in p for p in problems(port, strict=False))
+    # python-source may only name the harness's package-root folder (#120).
+    expected = "[tool.maturin] python-source must be 'python'" if key == "python-source" else f"[tool.maturin] {key} isn't allowed"
+    assert any(expected in p for p in problems(port, strict=False))
 
 
 def test_pyproject_cant_be_removed_or_replaced_by_one_elsewhere(tmp_path):
@@ -127,7 +129,7 @@ def test_pyproject_cant_be_removed_or_replaced_by_one_elsewhere(tmp_path):
     )
     found = problems(port, strict=False)
     assert any("pyproject.toml is missing" in p for p in found)
-    assert any("python-source isn't allowed" in p for p in found)
+    assert any("python-source must be 'python'" in p for p in found)
     assert any("manifest-path isn't allowed" in p for p in found)
 
 
@@ -214,7 +216,7 @@ def test_a_real_wheel_passes_and_the_reviewers_wheel_fails():
     assert built.returncode == 0, built.stderr[-2000:]
     assert "textkit/__init__.py: the wheel may only hold the compiled module and its metadata" in site_problems(base / "site", "textkit")
     found = problems(port, strict=False)
-    assert any("python-source isn't allowed" in p for p in found)
+    assert any("python-source must be 'python'" in p for p in found)
     assert any("target/textkit/__init__.py: Python source" in p for p in found)
 
 
