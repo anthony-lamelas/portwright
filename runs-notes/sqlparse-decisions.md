@@ -98,3 +98,5 @@ under "Held for a person".
 - Rounds 3–5 then showed 3 "crashed" differences on unrelated inputs, which no debugger reproduced. Both workers were near their 1 GiB cap, because they keep every returned object for the whole run. I fixed the harness to give each check fresh workers (#134).
 - #134 restarted the workers for each of the regression replay's 3318 parametrized cases, which caused the 21:27 and 21:57 timeouts. The arbiter's rule calling those timeouts a port slowdown rests on that harness bug, not on the port. I fixed it by restarting only between check functions (#135).
 - No differences were approved or held by me in this stretch.
+- 00:45: the first gate with #136 showed the crash's cause: "memory allocation of 47502 bytes failed" (exit -6). The round-4 debugger traced it to a port bug: each `Lexer.get_tokens` generator cloned every compiled regex (about 1.3 MB each), and fixed it in `lexer.rs`.
+- About 01:00 the container restarted and the run died before that fix was gated. I started Docker, and keepalive relaunched the run at 01:08, back into harden.
