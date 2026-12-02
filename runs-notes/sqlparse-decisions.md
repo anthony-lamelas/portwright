@@ -100,3 +100,4 @@ under "Held for a person".
 - No differences were approved or held by me in this stretch.
 - 00:45: the first gate with #136 showed the crash's cause: "memory allocation of 47502 bytes failed" (exit -6). The round-4 debugger traced it to a port bug: each `Lexer.get_tokens` generator cloned every compiled regex (about 1.3 MB each), and fixed it in `lexer.rs`.
 - About 01:00 the container restarted and the run died before that fix was gated. I started Docker, and keepalive relaunched the run at 01:08, back into harden.
+- 01:4x: paused at the user's request, relayed by the coordinating session, in harden (long1 fix loop), after 79 sessions, about $36.71 API-equivalent. At 01:35 the gate still showed 1 kind of difference. To continue: `portwright.cli run ... --redo harden` with keepalive, per docs/supervising-runs.md.
