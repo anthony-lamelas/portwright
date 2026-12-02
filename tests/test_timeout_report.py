@@ -91,3 +91,59 @@ def test_parametrized_cases_share_workers(tmp_path):
     )
     run = run_checks(checks, side, side, max_examples=5)
     assert run.exit_status == 0, run.output
+
+
+def test_worker_host_reports_how_a_worker_died(tmp_path, monkeypatch):
+    """Through the port host's socket a dead worker was only "crashed", with no exit
+    status or output, so no debugger could tell an out-of-memory abort from a bug (#136)."""
+    import json
+    import socket
+    import threading
+
+    from portwright.compare import worker_host
+    from portwright.compare.session import Side, Worker
+
+    fake = tmp_path / "fake_worker.py"
+    fake.write_text(
+        "import json, os, sys\n"
+        "print(json.dumps({'ready': True}), flush=True)\n"
+        "for line in sys.stdin:\n"
+        "    os.write(2, b'memory allocation of 4096 bytes failed\\n')\n"
+        "    os.abort()\n"
+    )
+    monkeypatch.setattr(worker_host, "WORKER", str(fake))
+    path = str(tmp_path / "host.sock")
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(path)
+    server.listen(4)
+
+    def accept():
+        while True:
+            connection, _ = server.accept()
+            threading.Thread(target=worker_host.serve, args=(connection, "toy", str(tmp_path)), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+    worker = Worker(Side(path=str(tmp_path), module="toy", connect=path), timeout=30)
+    outcome = worker.request({"op": "call", "path": "f", "args": [], "kwargs": {}})
+    assert outcome["kind"] == "crashed"
+    assert outcome["returncode"] == -6
+    assert "memory allocation of 4096 bytes failed" in outcome["stderr"]
+    # The next call gets a new worker rather than a second, false crash.
+    assert worker.process is None
+    generation = worker.generation
+    assert worker.request({"op": "call", "path": "f", "args": [], "kwargs": {}})["kind"] == "crashed"
+    assert worker.generation == generation + 1
+
+
+def test_a_crash_report_reaches_the_difference_shown_to_debuggers(tmp_path):
+    import pytest
+
+    from portwright.compare.session import Divergence, Session, Side
+
+    session = Session(Side(path=str(tmp_path), module="toy"), Side(path=str(tmp_path), module="toy"))
+    session.stats["f"] = {"calls": 1, "returned": 1, "raised": {}, "timeout": 0, "crashed": 0}
+    right = {"kind": "crashed", "returncode": -6, "stderr": "memory allocation of 4096 bytes failed\n"}
+    with pytest.raises(Divergence) as raised:
+        session._record_divergence("f", ("x",), {}, {"kind": "returned"}, right, ("outcome.kind", "returned", "crashed"))
+    assert "exit status -6" in str(raised.value)
+    assert "memory allocation of 4096 bytes failed" in str(raised.value)

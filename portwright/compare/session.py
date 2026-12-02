@@ -174,7 +174,12 @@ class Worker:
             return self._dead()
         line = self._read_line(self.timeout)
         if line is not None:
-            return json.loads(line)
+            outcome = json.loads(line)
+            if outcome.get("kind") == "crashed":
+                # A worker host's report that the worker died (#136): its connection is
+                # done, so the next call starts a new worker, as after any crash.
+                self._kill()
+            return outcome
         # A closed pipe means the process died, even if the OS hasn't marked it as
         # exited yet. Checking the process state here would misreport crashes as hangs.
         if self._closed:
@@ -548,6 +553,10 @@ class Session:
             f"  reference: {_short(reference_value)}\n"
             f"  candidate: {_short(candidate_value)}"
         )
+        for side, outcome in (("reference", left), ("candidate", right)):
+            if outcome.get("kind") == "crashed" and (outcome.get("returncode") is not None or outcome.get("stderr")):
+                message += f"\n  the {side}'s worker died (exit status {outcome.get('returncode')}); the end of its stderr:\n"
+                message += "    " + (outcome.get("stderr") or "(nothing)").strip()[-1500:].replace("\n", "\n    ")
         entry["example"] = message  # Hypothesis tries the simplest failing input last
         try:
             entry["input"] = {
