@@ -2,6 +2,7 @@
 //!
 //! Zone data comes from the `tzdata` package, read as files like `tz_parser` does.
 
+use dateutil_port_core::zoneinfo::inflate;
 use dateutil_port_core::zoneinfo::json::{self, Json};
 use dateutil_port_core::zoneinfo::tar;
 use pyo3::exceptions::{
@@ -18,11 +19,16 @@ const METADATA_FN: &str = "METADATA";
 
 static ZIF_CLS: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
 
-const TZDATA_ROOTS: [&str; 3] = [
-    "/usr/local/lib/python3.12/site-packages",
-    "/usr/lib/python3/dist-packages",
-    "/usr/lib/python3.12/site-packages",
-];
+/// The `DeprecationWarning` of importing `dateutil.zoneinfo`.
+pub(crate) fn warn_deprecated_import(py: Python<'_>, stacklevel: i32) -> PyResult<()> {
+    let cat = py.get_type::<pyo3::exceptions::PyDeprecationWarning>();
+    PyErr::warn(
+        py,
+        &cat,
+        c"The `dateutil.zoneinfo` module has been replaced with a wrapper around the tzdata package, and its use is deprecated, to be removed in a future version. Use the standard library module `zoneinfo` or `dateutil.tz` instead.",
+        stacklevel,
+    )
+}
 
 fn warn(py: Python<'_>, msg: &str) -> PyResult<()> {
     let cat = py.get_type::<pyo3::exceptions::PyDeprecationWarning>();
@@ -37,29 +43,6 @@ fn zif_new<'py>(py: Python<'py>) -> PyResult<Obj<'py>> {
     }
 }
 
-/// The `tzdata` package directory, if installed.
-fn tzdata_dir() -> Option<String> {
-    TZDATA_ROOTS
-        .iter()
-        .map(|r| format!("{r}/tzdata"))
-        .find(|d| std::path::Path::new(d).join("__init__.py").is_file())
-}
-
-/// `tzdata.IANA_VERSION`, read from the package's `__init__.py`.
-fn iana_version(dir: &str) -> Option<String> {
-    let text = std::fs::read_to_string(format!("{dir}/__init__.py")).ok()?;
-    text.lines().find_map(|l| {
-        let rest = l
-            .trim()
-            .strip_prefix("IANA_VERSION")?
-            .trim_start()
-            .strip_prefix('=')?;
-        let v = rest.trim();
-        let q = v.chars().next().filter(|c| *c == '"' || *c == '\'')?;
-        Some(v.trim_matches(q).to_string())
-    })
-}
-
 fn zoneinfofile_init<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py>> {
     let slf = v(a, 0)?;
     match a.get(1).and_then(|o| o.as_ref()) {
@@ -71,38 +54,33 @@ fn zoneinfofile_init<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py
 
 fn eager_load<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py>> {
     let slf = v(a, 0)?;
-    let Some(dir) = tzdata_dir() else {
-        return Err(PyImportError::new_err(
-            "The tzdata module is required to use ZoneInfoFile; either add a dependency on tzdata or migrate away from dateutil.zoneinfo.",
-        ));
+    let tzdata = match py.import("tzdata") {
+        Ok(m) => m,
+        Err(e) if e.is_instance_of::<PyImportError>(py) => {
+            let err = PyImportError::new_err(
+                "The tzdata module is required to use ZoneInfoFile; either add a dependency on tzdata or migrate away from dateutil.zoneinfo.",
+            );
+            err.set_cause(py, Some(e));
+            return Err(err);
+        }
+        Err(e) => return Err(e),
     };
-    let builtins = py.import("builtins")?;
-    let open = builtins.getattr("open")?;
-    let zones_txt: String = {
-        let f = open.call1((format!("{dir}/zones"), "r", -1, "utf-8"))?;
-        let r = f.call_method0("read");
-        f.call_method0("close")?;
-        r?.extract()?
-    };
-    let keys: Vec<&str> = zones_txt
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect();
     let tzfile = tzfile_class(py)?;
     let zone_dict = PyDict::new(py);
-    for key in keys {
-        let f = open.call1((format!("{dir}/zoneinfo/{key}"), "rb"))?;
-        let kw = PyDict::new(py);
-        kw.set_item("key", key)?;
-        let r = tzfile.call((&f,), Some(&kw));
-        f.call_method0("close")?;
-        zone_dict.set_item(key, r?)?;
+    for key in super::tzdata_impl::load_tzdata_keys(py)?.try_iter()? {
+        let key = key?;
+        let f = super::tzdata_impl::load_tzdata(py, &key)?;
+        let value = super::tzdata_impl::with_context(&f, |stream| {
+            let kw = PyDict::new(py);
+            kw.set_item("key", &key)?;
+            tzfile.call((stream,), Some(&kw))
+        })?;
+        zone_dict.set_item(&key, value)?;
     }
     slf.setattr("zones", zone_dict)?;
     let md = PyDict::new(py);
     md.set_item("metadata_version", "3.0")?;
-    md.set_item("tzversion", iana_version(&dir))?;
+    md.set_item("tzversion", tzdata.getattr("IANA_VERSION")?)?;
     slf.setattr("metadata", md)?;
     Ok(none(py))
 }
@@ -223,10 +201,27 @@ fn load_legacy<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py>> {
     }
     let saved = stream.call_method0("tell")?;
     let raw = stream.call_method0("read")?;
-    let bytes: Vec<u8> = match raw.cast::<PyBytes>() {
+    let mut bytes: Vec<u8> = match raw.cast::<PyBytes>() {
         Ok(b) => b.as_bytes().to_vec(),
         Err(_) => return Err(PyTypeError::new_err("can't concat str to bytes")),
     };
+    let gz_total = if bytes.starts_with(&[0x1f, 0x8b]) {
+        Some(bytes.len())
+    } else {
+        None
+    };
+    if gz_total.is_some() {
+        match inflate::gunzip(&bytes) {
+            Ok(d) => bytes = d,
+            Err(_) => {
+                stream.call_method1("seek", (&saved,))?;
+                return Err(read_error(
+                    py,
+                    &tar::open_failure_message(&bytes, "bad gzip"),
+                )?);
+            }
+        }
+    }
     if tar::is_compressed(&bytes) {
         return Err(PyNotImplementedError::new_err(
             "compressed zoneinfo tarballs are not supported",
@@ -261,7 +256,7 @@ fn load_legacy<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py>> {
         last_pos = m.offset_data + m.data.len().min(8192);
         let built = tzfile.call((f,), Some(&kw));
         if built.is_err() {
-            stream.call_method1("seek", (last_pos,))?;
+            stream.call_method1("seek", (gz_total.unwrap_or(last_pos),))?;
         }
         zones.set_item(&name, built?)?;
     }
@@ -300,12 +295,12 @@ fn load_legacy<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py>> {
             }
             let text = PyBytes::new(py, &data).call_method1("decode", ("UTF-8",))?;
             let text: String = text.extract()?;
-            stream.call_method1("seek", (last_pos,))?;
+            stream.call_method1("seek", (gz_total.unwrap_or(last_pos),))?;
             slf.setattr("metadata", json_loads(py, &text)?)?;
             return Ok(none(py));
         }
     }
-    stream.call_method1("seek", (last_pos,))?;
+    stream.call_method1("seek", (gz_total.unwrap_or(last_pos),))?;
     Ok(none(py))
 }
 
@@ -399,14 +394,13 @@ pub fn populate(module: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // get_zonefile_instance: a callable object so `_cached_instance` can be stored on it.
     let gz_ns = Ns::new(py, "dateutil.zoneinfo", "")?;
-    gz_ns.method(
+    gz_ns.set(
         "__call__",
-        "get_zonefile_instance",
-        &["self", "new_instance"],
-        1,
-        |py, a| {
-            let slf = v(a, 0)?;
-            let new_instance = match a.get(1).and_then(|o| o.as_ref()) {
+        super::tz_core::star_method(py, |slf, args, kwargs| {
+            let py = slf.py();
+            let vals =
+                super::tz_core::bind("get_zonefile_instance", &["new_instance"], 0, args, kwargs)?;
+            let new_instance = match vals.first().and_then(|o| o.as_ref()) {
                 Some(n) => n.is_truthy()?,
                 None => false,
             };
@@ -420,7 +414,7 @@ pub fn populate(module: &Bound<'_, PyModule>) -> PyResult<()> {
                 slf.setattr("_cached_instance", &zif)?;
             }
             Ok(zif)
-        },
+        })?,
     )?;
     gz_ns.set("__name__", "get_zonefile_instance")?;
     let gz_cls = gz_ns.build("function", &[], None)?;

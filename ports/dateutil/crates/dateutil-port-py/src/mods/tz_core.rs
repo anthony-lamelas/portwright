@@ -946,10 +946,16 @@ fn local_is_ambiguous<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'p
 }
 
 fn local_naive_is_dst<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py>> {
-    // `time.localtime(timestamp + time.timezone).tm_isdst`; the host zone (UTC) never has DST.
+    // `time.localtime(timestamp + time.timezone).tm_isdst`, floored like CPython.
     let ts = datetime_to_timestamp(py, v(a, 1)?)?;
-    let _ = ts.add(LocalZone::host().timezone)?;
-    Ok(0_i64.into_pyobject(py)?.into_any())
+    let shifted: f64 = ts.add(LocalZone::host().timezone)?.extract()?;
+    let Some(secs) = dateutil_port_core::tz_core::floor_to_i64(shifted) else {
+        return Err(pyo3::exceptions::PyOverflowError::new_err(
+            "timestamp out of range for platform time_t",
+        ));
+    };
+    let isdst = dateutil_port_core::tz_core::local_isdst_at(secs);
+    Ok(i64::from(isdst).into_pyobject(py)?.into_any())
 }
 
 fn local_isdst<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py>> {

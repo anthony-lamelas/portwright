@@ -357,10 +357,6 @@ fn is_file(p: &str) -> bool {
     !p.contains('\0') && std::fs::metadata(p).is_ok_and(|m| m.is_file())
 }
 
-fn is_dir(p: &str) -> bool {
-    !p.contains('\0') && std::fs::metadata(p).is_ok_and(|m| m.is_dir())
-}
-
 fn join(base: &str, name: &str) -> String {
     if name.starts_with('/') {
         name.to_string()
@@ -406,32 +402,6 @@ fn call_tzfile<'py>(
 
 fn is_os_or_value(py: Python<'_>, e: &PyErr) -> bool {
     e.is_instance_of::<PyOSError>(py) || e.is_instance_of::<PyValueError>(py)
-}
-
-const TZDATA_ROOTS: [&str; 3] = [
-    "/usr/local/lib/python3.12/site-packages",
-    "/usr/lib/python3/dist-packages",
-    "/usr/lib/python3.12/site-packages",
-];
-
-/// `_tzdata_impl._load_tzdata(key)` as a path, `None` for `TZFileNotFound`.
-fn tzdata_path(key: &str) -> Option<String> {
-    let comps: Vec<&str> = key.split('/').collect();
-    if comps.iter().any(|c| matches!(*c, "" | "." | "..")) {
-        return None;
-    }
-    for root in TZDATA_ROOTS {
-        let base = join(root, "tzdata/zoneinfo");
-        if !is_dir(&base) {
-            continue;
-        }
-        let p = join(&base, key);
-        if is_file(&p) {
-            return Some(p);
-        }
-        return None;
-    }
-    None
 }
 
 fn nocache_impl<'py>(py: Python<'py>, name: Option<Obj<'py>>) -> PyResult<Obj<'py>> {
@@ -511,13 +481,26 @@ fn nocache_impl<'py>(py: Python<'py>, name: Option<Obj<'py>>) -> PyResult<Obj<'p
             "gettz({}) refers to a file outside of TZPATH; support for keys like this is deprecated and will be removed in a future version. Use an absolute path instead.",
             name.repr()?
         );
-        PyErr::warn(
-            py,
-            &cat,
-            &std::ffi::CString::new(msg)
-                .map_err(|_| PyValueError::new_err("embedded null character"))?,
-            1,
-        )?;
+        let cmsg = std::ffi::CString::new(msg.as_str())
+            .map_err(|_| PyValueError::new_err("embedded null character"))?;
+        // The original appends an "error" filter for this category before
+        // warning, so a warning no filter claims becomes an exception.
+        // The "default" action, which only happens when no filter matched,
+        // records the warning in the caller's `__warningregistry__`;
+        // "ignore" and "always" leave no record.
+        PyErr::warn(py, &cat, &cmsg, 1)?;
+        let globals = py.import("builtins")?.getattr("globals")?.call0()?;
+        let recorded = match globals.get_item("__warningregistry__") {
+            Ok(reg) => reg.try_iter()?.any(|k| {
+                k.and_then(|k| k.get_item(0))
+                    .and_then(|t| t.extract::<String>())
+                    .is_ok_and(|t| t == msg)
+            }),
+            Err(_) => false,
+        };
+        if recorded {
+            return Err(PyErr::from_value(cat.call1((msg,))?));
+        }
     }
     for path in &tzpath {
         let mut filepath = join(path, &nm);
@@ -538,21 +521,14 @@ fn nocache_impl<'py>(py: Python<'py>, name: Option<Obj<'py>>) -> PyResult<Obj<'p
         candidates.push(nm.replace(' ', "_"));
     }
     for cand in candidates {
-        let Some(p) = tzdata_path(&cand) else {
-            continue;
-        };
-        let f = match builtin(py, "open")?.call1((p, "rb")) {
+        let cand = PyString::new(py, &cand).into_any();
+        let f = match super::tzdata_impl::load_tzdata(py, &cand) {
             Ok(f) => f,
-            Err(e) if is_os_or_value(py, &e) => continue,
+            Err(e) if e.is_instance_of::<PyValueError>(py) => continue,
             Err(e) => return Err(e),
         };
-        let r = call_tzfile(py, &f, Some(&name));
-        let closed = f.call_method0("close");
-        match r {
-            Ok(t) => {
-                closed?;
-                return Ok(t);
-            }
+        match super::tzdata_impl::with_context(&f, |stream| call_tzfile(py, stream, Some(&name))) {
+            Ok(t) => return Ok(t),
             Err(e) if e.is_instance_of::<PyValueError>(py) => {}
             Err(e) => return Err(e),
         }
@@ -711,7 +687,38 @@ pub fn populate(tz: &Bound<'_, PyModule>, tz_tz: &Bound<'_, PyModule>) -> PyResu
         m.add("tzstr", stored(py, &TZSTR)?)?;
         m.add("gettz", &gettz)?;
     }
-    tz_tz.add("TZFILES", PyList::new(py, TZFILES)?)?;
+    let tzfiles = PyList::new(py, TZFILES)?;
+    tz_tz.add("TZFILES", &tzfiles)?;
+    tz.add("TZFILES", &tzfiles)?;
     tz_tz.add("_TzStrFactory", stored(py, &TZSTR)?.get_type())?;
-    super::rrule::populate_tz(tz, tz_tz)
+    super::rrule::populate_tz(tz, tz_tz)?;
+    tz.setattr(
+        "__all__",
+        PyList::new(
+            py,
+            [
+                "tzutc",
+                "tzoffset",
+                "tzlocal",
+                "tzfile",
+                "tzrange",
+                "tzstr",
+                "tzical",
+                "tzwin",
+                "tzwinlocal",
+                "gettz",
+                "enfold",
+                "datetime_ambiguous",
+                "datetime_exists",
+                "resolve_imaginary",
+                "available_iana_timezones",
+                "UTC",
+                "TZPATH",
+                "reset_tzpath",
+                "DeprecatedTzFormatWarning",
+                "DeprecatedTzKeyWarning",
+            ],
+        )?,
+    )?;
+    Ok(())
 }

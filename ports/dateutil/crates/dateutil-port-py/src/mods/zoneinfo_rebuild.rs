@@ -37,7 +37,24 @@ pub fn populate(module: &Bound<'_, PyModule>) -> PyResult<()> {
             )?;
             let category = cat.bind(py);
             let msg = c"dateutil.zoneinfo.rebuild() no longer does anything, because dateutil no longer ships a zoneinfo tarball. Use the tzdata package or the system time zone data instead.";
+            // The original appends an "error" filter first, so a warning no
+            // filter claims becomes an exception. The "default" action, which
+            // only applies when no filter matched, records the warning in
+            // the caller's `__warningregistry__`; detect that.
             PyErr::warn(py, category, msg, 1)?;
+            let text = msg.to_string_lossy().into_owned();
+            let globals = py.import("builtins")?.getattr("globals")?.call0()?;
+            let recorded = match globals.get_item("__warningregistry__") {
+                Ok(reg) => reg.try_iter()?.any(|k| {
+                    k.and_then(|k| k.get_item(0))
+                        .and_then(|t| t.extract::<String>())
+                        .is_ok_and(|t| t == text)
+                }),
+                Err(_) => false,
+            };
+            if recorded {
+                return Err(PyErr::from_value(category.call1((text,))?));
+            }
             Ok(none(py).unbind())
         },
     )?;

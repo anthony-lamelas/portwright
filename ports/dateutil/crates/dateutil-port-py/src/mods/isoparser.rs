@@ -105,6 +105,16 @@ impl IsoParser {
         Self {}
     }
 
+    fn __getstate__<'py>(slf: &Bound<'py, Self>) -> PyResult<Obj<'py>> {
+        let py = slf.py();
+        let dict = slf.getattr("__dict__")?;
+        if dict.len()? == 0 {
+            Ok(py.None().into_bound(py))
+        } else {
+            dict.call_method0("copy")
+        }
+    }
+
     #[pyo3(signature = (sep=None))]
     fn __init__(slf: &Bound<'_, Self>, sep: Option<Obj<'_>>) -> PyResult<()> {
         let py = slf.py();

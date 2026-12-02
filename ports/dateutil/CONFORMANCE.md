@@ -4,59 +4,32 @@
 
 - **Original:** https://github.com/dateutil/dateutil at commit `a78cbd81d5d03b5f126eb36edb92bca78972c804`
 
-- **Result:** not conforming
+- **Result:** matched on what was tested
 
 
 This report shows the port matched the original on the inputs tested. It doesn't prove the two are equivalent.
-
-## Why this isn't a full pass
-- The run stopped early: final_parity still failing after 5 rounds: [PASS] integrity: no integrity problems
-[PASS] rust_quality: rustfmt, Clippy, and Rust tests pass
-[PASS] license: credit is present and all dependency licenses are allowed
-[PASS] build: the Python package builds
-[FAIL] differential: 17 kinds of difference
-  - 1x surface tz.TZFILES missing
-    tz.TZFILES differs: missing
-  reference: {"kind": "data", "value": {"t": "list", "v": [{"t": "str", "v": "/etc/localtime"}, {"t": "str", "v": "localtime"}]}}
-  candidate: null
-  - 5x isoparser [round trip] outcome.round_trips.pickle.kind
-    isoparser [round trip]() differs at outcome.round_trips.pickle.kind
-  reference: "returned"
-  candidate: "raised"
-  - 4x easter.easter (none, none) outcome.args.v[0].v
-    easter.easter(None, None) differs at outcome.args.v[0].v
-  reference: "'<=' not supported between instances of 'int' and 'NoneType'"
-  candidate: "unsupported operand type(s) for %: 'NoneType' and 'int'"
-  - 5x easter.easter (int, none) outcome.kind
-    easter.easter(2, None) differs at outcome.kind
-  reference: "raised"
-  candidate: "returned"
-  - 3x easter.easter (str, none) outcome.args.v[0].v
-    easter.easter('', None) differs at outcome.args.v[0].v
-  reference: "'<=' not supported between instances of 'int' and 'NoneType'"
-  candidate: "not all arguments converted during string formatting"
-  - 4x easter.easter (float, none) outcome.type
-    easter.easter(0.0, None) differs at outcome.type
-  reference: "TypeError"
-  candidate: "ValueError"
-  - 2x easter.easter (tuple, none) ou
-- `main_differential` failed: 17 kinds of difference
-- `main_upstream_tests` never ran.
-- `holdout_tests` never ran.
-- `fuzz` never ran.
 
 ## Gates
 | Gate | Result | Detail |
 | --- | --- | --- |
 | canaries | pass | caught 150/150 planted bugs (100%, minimum 85%) |
+| cleanup | FAIL | the agent changed nothing |
 | coverage | pass | checks reach 86.3% of the original (minimum 80%) |
+| differential_py3.13 | FAIL | Python 3.13: 439 kinds of difference |
 | domain_review | FAIL | 23 inputs reach behavior outside the library's own code, in any API receiving int arguments (relativedelta, rrule, easter, tzoffset), easter.easter, parser.ParserError / UnknownTimezoneWarning / tz warnings / rebuild, parser.isoparser.isoparse / parse_isodate / parse_isotime / parse_tzstr, parser.parse, parser.parse / parser.parser.parse, parser.parse / parserinfo, parser.parse / parserinfo / isoparse / rrule / utils.today / tz.tzlocal, parser.parse tzinfos, relativedelta.relativedelta, rrule.rrule / rrulestr / rruleset, rrule.rrule.between / after / before / rruleset.rdate/exdate/rrule/exrule / rrule.count |
+| fuzz | pass | no crashes in 9 targets, 120s each |
+| holdout_tests | pass | 5061/5061 upstream tests pass |
 | main_build | pass | the Python package builds |
-| main_differential | FAIL | 17 kinds of difference |
+| main_differential | pass | no differences for all APIs across 118006 calls |
 | main_integrity | pass | no integrity problems |
 | main_license | pass | credit is present and all dependency licenses are allowed |
 | main_rust_quality | pass | rustfmt, Clippy, and Rust tests pass |
-| self_comparison | pass | no differences across 117247 calls to 251 APIs |
+| main_upstream_tests | pass | 4352/4352 upstream tests pass |
+| performance-1 | FAIL | the agent changed nothing |
+| plain_replay | pass | 100 sampled calls match outside the comparison |
+| rust_coverage | pass | checks reach 81.5% of Rust lines and 79.8% of functions |
+| rust_mutation | FAIL | checks caught 15/37 Rust mutants (41%, minimum 60%); 3 not viable |
+| self_comparison | pass | no differences across 118006 calls to 251 APIs |
 | upstream_baseline | pass | 5061/5061 upstream tests pass |
 
 ## Bugs the checks didn't catch
@@ -66,7 +39,28 @@ Planted bugs that went unnoticed are blind spots in this report.
 None.
 
 **In the Rust:**
-None.
+- `crates/dateutil-port-py/src/mods/rrule.rs:115` in `num`: ==
+- `crates/dateutil-port-core/src/easter/mod.rs:33` in `<impl FloorPy for f64>::floor_py`: /
+- `crates/dateutil-port-core/src/tz_core/local.rs:111` in `Rule::at`: -
+- `crates/dateutil-port-core/src/types.rs:50` in `is_leap`: /
+- `crates/dateutil-port-core/src/rrule/mod.rs:868` in `Machine::advance`: ==
+- `crates/dateutil-port-core/src/zoneinfo/tar.rs:233` in `Reader<'_>::member`: !=
+- `crates/dateutil-port-core/src/tz_file/tzstr.rs:396` in `TzStr::get_trans_info`: +=
+- `crates/dateutil-port-core/src/tz_file/tzstr.rs:364` in `clamped_year`: +
+- `crates/dateutil-port-py/src/mods/rrule/tzical.rs:425` in `tzical_parse_rfc`: &&
+- `crates/dateutil-port-core/src/tz_file/tzstr.rs:262` in `dst_start_end`: 
+- `crates/dateutil-port-core/src/easter/mod.rs:152` in `easter_float`: +
+- `crates/dateutil-port-py/src/mods/parser_mod.rs:966` in `Ymd<'py>::resolve`: 
+- `crates/dateutil-port-core/src/zoneinfo/json.rs:112` in `Parser<'_>::number`: ||
+- `crates/dateutil-port-core/src/tz_file/tzstr.rs:204` in `full_delta`: Some((true, 1, -1, 1))
+- `crates/dateutil-port-core/src/zoneinfo/inflate.rs:239` in `gunzip`: ==
+- `crates/dateutil-port-core/src/tz_file/data.rs:197` in `ts_to_local`: -=
+- `crates/dateutil-port-core/src/types.rs:57` in `days_in_month`: 
+- `crates/dateutil-port-core/src/tz_core/local.rs:335` in `parse_tzif`: -
+- `crates/dateutil-port-core/src/tz_file/loader.rs:156` in `get_abbr`: *
+- `crates/dateutil-port-core/src/parser/tzparse.rs:237` in `parse_inner`: -=
+- `crates/dateutil-port-core/src/tz_core/local.rs:119` in `Rule::at`: /
+- `crates/dateutil-port-core/src/tz_file/data.rs:430` in `TzData::fromutc`: +
 
 ## Upstream tests
 230 test functions were held back from agents and run only by the harness.
@@ -118,6 +112,7 @@ Agents had to follow these. Some accept differences that the list above doesn't 
 - Answer to the request to allow sys, time and importlib.resources in the integrity check's allowed imports: declined. The integrity rules aren't relaxed for a port. Follow TZ, TZPATH and tzdata from Rust: read the TZ environment variable at call time, use libc (tzset/localtime_r) where the original relies on time.timezone/altzone/tzname, and use the import machinery only where the original imports a module itself. If an upstream test still can't be matched without CPython's sys or time modules, propose a difference naming the test and why; don't work around the integrity check.
 - Widening the earlier grant of crates/dateutil-port-py/src/lib.rs (requests lib_rs_version_all and lib_rs_root_attrs): besides registering tz._tzfile and parser._parser, you may set the root module's package surface to match the original: __version__ = '4.0.0'; __all__ = [easter, parser, relativedelta, rrule, tz, utils], with zoneinfo importable but not in __all__; zoneinfo as a lazy attribute that warns as the original does; and dateutil._version and dateutil._tzdata_impl registered as importable modules. Keep lib.rs changes to the package surface.
 - Use zoneinfo, tzdata and importlib.resources only to read TZPATH and load tzdata resources the way the original does; all other logic stays in Rust.
+- warnings is refused (it exposes sys). For keys that leave TZPATH, gettz raises the same exception, with the same type and message, as the original does under its filterwarnings('error') path, directly in Rust. Where the original only warns, use PyO3's PyErr::warn (the C warning API, no import). All other logic stays in Rust.
 
 ## Default rulings
 Every run applies these unless a person ruled otherwise, so some differences they allow aren't listed above.
@@ -162,9 +157,11 @@ A reviewer found these inputs reach behavior outside the library's own code befo
 - `any API receiving int arguments (relativedelta, rrule, easter, tzoffset)` with `ints > 4300 digits, huge ints (relativedelta(years=10**30)), bool values, numpy-like __index__/__int__ objects, floats with is_integer`: CPython int overflow errors ('Python int too large to convert to C int', 'OverflowError: date value out of range', 'int too large to convert to C long'), int() on caller objects calling __int__/__index__/__trunc__, isinstance(x, int) with bool.
 
 ## Differences agents proposed (not approved unless listed above)
+The final comparison finds no differences outside the approved list. So each proposal below was fixed later, is covered by an approved difference or a ruling, or concerns inputs the comparison doesn't judge, such as calls where the original times out.
+
 - {"signature": "easter outcome.value.repr", "reason": "API name `easter` resolves to the module object; original repr embeds the host-specific upstream file path (<module 'dateutil.easter' from '.../easter.py'>). Port module is built-in submodule with no __file__; matching needs a hardcoded host path. Probable harness artifact: normalize module reprs."}
 - {"signature": "dateutil.__all__ includes 'zoneinfo'", "reason": "The maturin wrapper does `from .dateutil import *`, which exports only names in __all__; to make `dateutil.zoneinfo` resolve as an attribute (as the original's lazy __getattr__ does) it must be listed. The extension may not import `dateutil` to set the attribute itself (integrity)."}
-- {"signature": "tz.gettz('../outside/X') under warnings.resetwarnings(): DeprecatedTzKeyWarning is raised as an error (tests.test_tzfile::test_gettz_key_outside_tzpath_is_an_error)", "reason": "The original calls warnings.filterwarnings('error', category=DeprecatedTzKeyWarning, append=True) before warnings.warn. `warnings` is not an approved import for the bindings and PyErr::warn cannot append a filter, so the port only warns (FutureWarning is shown, not raised) unless the caller's filters say error. Needs `warnings` in approved_imports."}
+- {"signature": "tests.test_tzfile::test_gettz_key_outside_tzpath_is_an_error[x3]: tz.gettz('../outside/Outside') after warnings.resetwarnings()", "reason": "The original appends filterwarnings('error', DeprecatedTzKeyWarning) via the warnings module, so with no earlier user filter it raises. The port can only call PyErr::warn, which honours existing filters but cannot append one or tell whether a user filter matched (warnings/sys imports are barred by the integrity check, and the person declined relaxing it). Raising unconditionally would break test_gettz_key_outside_tzpath_can_be_allowed (simplefilter('always') must warn and return a tzfile). Needs a person's decision."}
 - {"signature": "tests test_tzfile::test_gettz_utc_without_time_zone_data, test_available_iana_timezones_*, test_zoneinfo::test_zoneinfofile_no_tzdata, test_tzfile::test_gettz_key_outside_tzpath_is_an_error, test_tzpath_setting", "reason": "Needs imports the integrity check forbids (sys.modules tzdata blocking, warnings.filterwarnings, importlib.resources) or an import-time DeprecationWarning for an eagerly built submodule; a person declined relaxing ALLOWED_PYTHON_IMPORTS."}
 - {"signature": "tests.test_imports test_lazy_import_zoneinfo, test_import_zone_info_direct/from/star", "reason": "Needs imports the integrity check forbids (sys.modules tzdata blocking, warnings.filterwarnings, importlib.resources) or an import-time DeprecationWarning for an eagerly built submodule; a person declined relaxing ALLOWED_PYTHON_IMPORTS."}
 - {"signature": "dateutil.__version__, dateutil.zoneinfo lazy attribute, exact dateutil.__all__ (tests test_imports::{test_import_version_root,test_version_matches_distribution_metadata,test_lazy_import_zoneinfo,test_import_zone_info_*}, test_import_star::test_imported_modules)", "reason": "maturin's generated dateutil/__init__.py does `from .dateutil import *` and copies __all__, so only names listed in __all__ reach the package. __version__ and zoneinfo can't be attributes without being in __all__, and test_import_star needs __all__ to be exactly the six modules. Reaching the wrapper object would need sys.modules (import of sys is not allowed). The port keeps zoneinfo in __all__ so dateutil.zoneinfo works."}
@@ -195,16 +192,35 @@ The port reproduces these on purpose.
 - `_tzicalvtz.__init__(comps=[])` shares one mutable default list. Ported as is.
 
 
+## Speed through Python
+Median nanoseconds per call on one machine. Below 1.00x means the port is slower.
+
+| Benchmark | Original | Port | Speedup |
+| --- | --- | --- | --- |
+| easter_loop | 605 | 189 | 3.19x |
+| gettz_name | 472 | 647 | 0.73x |
+| isoparse | 6,149 | 2,732 | 2.25x |
+| parse_dayfirst | 20,935 | 45,966 | 0.46x |
+| parse_iso | 31,539 | 57,932 | 0.54x |
+| parse_text | 47,483 | 95,764 | 0.50x |
+| rrulestr | 25,779 | 47,429 | 0.54x |
+| tzoffset | 652 | 819 | 0.80x |
+| tzrange | 6,555 | 10,338 | 0.63x |
+| tzstr | 611 | 798 | 0.77x |
+
 ## Usage
 Cost is Claude Code's client-side estimate of the API-equivalent price, not a bill.
 
 | Role | Sessions | Output tokens | Estimated cost |
 | --- | --- | --- | --- |
 | arbiter | 5 | 7,387 | $0.34 |
-| debugger | 36 | 260,742 | $12.43 |
+| cleanup | 1 | 0 | $0.00 |
+| debugger | 43 | 304,106 | $14.01 |
 | domain_reviewer | 1 | 11,041 | $0.28 |
+| performance | 1 | 0 | $0.00 |
 | planner | 1 | 21,331 | $0.49 |
 | porter | 13 | 626,285 | $16.32 |
-| test_writer | 3 | 145,925 | $6.35 |
+| reviewer | 2 | 0 | $0.00 |
+| test_writer | 7 | 269,267 | $10.87 |
 
-**Total estimate:** $36.21
+**Total estimate:** $42.30

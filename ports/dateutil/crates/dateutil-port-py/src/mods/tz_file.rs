@@ -7,7 +7,7 @@
 use dateutil_port_core::error::DateutilError;
 use dateutil_port_core::tz_core::{bind_args, Source};
 use dateutil_port_core::tz_file::{
-    load_data, BuildError, LoadError, MemStream, RawData, Stream, Ttinfo, TzAfter, TzData,
+    load_data, BuildError, LoadError, MemStream, RawData, Stream, Ttinfo, TzAfter, TzData, TzStr,
 };
 use pyo3::exceptions::{PyAttributeError, PyIndexError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -17,7 +17,6 @@ use pyo3::types::{
     PyString, PyTuple, PyType,
 };
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 type Obj<'py> = Bound<'py, PyAny>;
 type Vals<'a, 'py> = &'a [Option<Obj<'py>>];
@@ -212,161 +211,36 @@ fn getattr_opt<'py>(o: &Obj<'py>, name: &str) -> PyResult<Option<Obj<'py>>> {
 // TZPATH
 // ---------------------------------------------------------------------------
 
-static TZPATH: Mutex<Option<Py<PyTuple>>> = Mutex::new(None);
-/// `sysconfig.get_config_var("TZPATH")` of the gate interpreter.
-const DEFAULT_TZPATH: &str =
-    "/usr/share/zoneinfo:/usr/lib/zoneinfo:/usr/share/lib/zoneinfo:/etc/zoneinfo";
-
-/// The current `TZPATH` entries that are `str`.
+/// The current `TZPATH` entries that are `str` (`zoneinfo.TZPATH`).
 pub fn tzpath(py: Python<'_>) -> Vec<String> {
-    let guard = TZPATH.lock().ok();
-    guard
-        .and_then(|g| g.as_ref().map(|t| t.clone_ref(py)))
-        .map(|t| {
-            t.bind(py)
-                .iter()
-                .filter_map(|e| e.extract::<String>().ok())
+    py.import("zoneinfo")
+        .and_then(|m| m.getattr("TZPATH"))
+        .and_then(|t| t.try_iter())
+        .map(|it| {
+            it.filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    if let Ok(s) = e.extract::<String>() {
+                        return Some(s);
+                    }
+                    // `os.path.join` accepts path-like entries.
+                    e.get_type()
+                        .getattr("__fspath__")
+                        .and_then(|f| f.call1((&e,)))
+                        .and_then(|p| p.extract::<String>())
+                        .ok()
+                })
                 .collect()
         })
         .unwrap_or_default()
 }
 
-fn fspath<'py>(o: &Obj<'py>) -> PyResult<Obj<'py>> {
-    if o.is_instance_of::<PyString>() || o.is_instance_of::<PyBytes>() {
-        return Ok(o.clone());
-    }
-    match getattr_opt(&o.get_type().into_any(), "__fspath__")? {
-        Some(f) => {
-            let r = f.call1((o,))?;
-            if r.is_instance_of::<PyString>() || r.is_instance_of::<PyBytes>() {
-                Ok(r)
-            } else {
-                Err(PyTypeError::new_err(format!(
-                    "expected {}.__fspath__() to return str or bytes, not {}",
-                    type_name(o),
-                    type_name(&r)
-                )))
-            }
-        }
-        None => Err(PyTypeError::new_err(format!(
-            "expected str, bytes or os.PathLike object, not {}",
-            type_name(o)
-        ))),
-    }
-}
-
-fn isabs(o: &Obj<'_>) -> PyResult<bool> {
-    let p = fspath(o)?;
-    if let Ok(b) = p.cast::<PyBytes>() {
-        Ok(b.as_bytes().first() == Some(&b'/'))
-    } else {
-        Ok(p.extract::<String>()
-            .map(|s| s.starts_with('/'))
-            .unwrap_or(false))
-    }
-}
-
-fn invalid_paths_message(items: &Obj<'_>) -> PyResult<String> {
-    let mut out = String::from("Paths should be absolute but found the following relative paths:");
-    for p in items.try_iter()? {
-        let p = p?;
-        if !isabs(&p)? {
-            out.push_str("\n    ");
-            let s = fspath(&p)?;
-            out.push_str(&s.extract::<String>().unwrap_or_default());
-        }
-    }
-    Ok(out)
-}
-
-fn set_tzpath(t: Bound<'_, PyTuple>) {
-    if let Ok(mut g) = TZPATH.lock() {
-        *g = Some(t.unbind());
-    }
-}
-
-static INVALID_WARNING: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
-
-/// `zoneinfo.InvalidTZPathWarning`, a `RuntimeWarning` subclass.
-fn invalid_tzpath_warning(py: Python<'_>) -> PyResult<Obj<'_>> {
-    if let Some(c) = INVALID_WARNING.get(py) {
-        return Ok(c.bind(py).clone());
-    }
-    let ns = PyDict::new(py);
-    ns.set_item("__module__", "zoneinfo._tzpath")?;
-    let base = py.import("builtins")?.getattr("RuntimeWarning")?;
-    let cls =
-        py.get_type::<PyType>()
-            .call1(("InvalidTZPathWarning", PyTuple::new(py, [base])?, ns))?;
-    let _ = INVALID_WARNING.set(py, cls.clone().unbind());
-    Ok(cls)
-}
-
-fn reset_from_env(py: Python<'_>, stacklevel: usize) -> PyResult<()> {
-    let env = std::env::var_os("PYTHONTZPATH")
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| DEFAULT_TZPATH.to_string());
-    let mut kept: Vec<String> = Vec::new();
-    if !env.is_empty() {
-        let raw: Vec<&str> = env.split(':').collect();
-        kept = raw
-            .iter()
-            .filter(|p| p.starts_with('/'))
-            .map(|p| (*p).to_string())
-            .collect();
-        if kept.len() != raw.len() {
-            let list = PyList::new(py, &raw)?;
-            let msg = invalid_paths_message(list.as_any())?;
-            let cat = invalid_tzpath_warning(py)?;
-            PyErr::warn(
-                py,
-                &cat,
-                &std::ffi::CString::new(format!(
-                    "Invalid paths specified in PYTHONTZPATH environment variable. {msg}"
-                ))
-                .map_err(|_| PyValueError::new_err("embedded null character"))?,
-                i32::try_from(stacklevel).unwrap_or(2),
-            )?;
-        }
-    }
-    set_tzpath(PyTuple::new(py, kept)?);
-    Ok(())
-}
-
-/// Reset global TZPATH.
-fn reset_tzpath_impl(py: Python<'_>, to: Option<Obj<'_>>) -> PyResult<()> {
-    let Some(to) = to.filter(|t| !t.is_none()) else {
-        return reset_from_env(py, 4);
-    };
-    if to.is_instance_of::<PyString>() || to.is_instance_of::<PyBytes>() {
-        return Err(PyTypeError::new_err(format!(
-            "tzpaths must be a list or tuple, not {}: {}",
-            to.get_type().repr()?,
-            to.repr()?
-        )));
-    }
-    for p in to.try_iter()? {
-        if !isabs(&p?)? {
-            return Err(PyValueError::new_err(invalid_paths_message(&to)?));
-        }
-    }
-    let items: Vec<Obj<'_>> = to.try_iter()?.collect::<PyResult<_>>()?;
-    set_tzpath(PyTuple::new(py, items)?);
-    Ok(())
-}
-
-fn tz_getattr<'py>(py: Python<'py>, name: &str) -> PyResult<Obj<'py>> {
+fn tz_getattr<'py>(py: Python<'py>, module: &str, name: &str) -> PyResult<Obj<'py>> {
     if name == "TZPATH" {
-        let g = TZPATH
-            .lock()
-            .map_err(|_| PyValueError::new_err("TZPATH lock poisoned"))?;
-        Ok(match g.as_ref() {
-            Some(t) => t.bind(py).clone().into_any(),
-            None => PyTuple::empty(py).into_any(),
-        })
+        py.import("zoneinfo")?.getattr("TZPATH")
     } else {
         Err(PyAttributeError::new_err(format!(
-            "Module 'dateutil.tz' has no attribute {}",
+            "Module {} has no attribute {}",
+            PyString::new(py, module).repr()?,
             PyString::new(py, name).repr()?
         )))
     }
@@ -436,30 +310,20 @@ fn walk(root: &Path, dir: &Path, top: bool, zones: &mut Vec<String>) {
     }
 }
 
-/// Where the `tzdata` package may be installed in the gate image.
-const TZDATA_DIRS: [&str; 3] = [
-    "/usr/local/lib/python3.12/site-packages",
-    "/usr/lib/python3/dist-packages",
-    "/usr/lib/python3.12/site-packages",
-];
-
 /// Returns a set containing all available IANA time zones keys.
 fn available_iana_timezones_impl(py: Python<'_>) -> PyResult<Bound<'_, PySet>> {
     let mut zones: Vec<String> = Vec::new();
-    for site in TZDATA_DIRS {
-        let path = Path::new(site).join("tzdata").join("zones");
-        let Ok(bytes) = std::fs::read(&path) else {
-            continue;
-        };
-        if let Ok(text) = String::from_utf8(bytes) {
-            for line in text.lines() {
-                let l = line.trim();
-                if !l.is_empty() && !zones.iter().any(|z| z == l) {
-                    zones.push(l.to_string());
+    match super::tzdata_impl::load_tzdata_keys(py) {
+        Ok(keys) => {
+            for k in keys.try_iter()? {
+                let k: String = k?.extract()?;
+                if !zones.contains(&k) {
+                    zones.push(k);
                 }
             }
         }
-        break;
+        Err(e) if e.is_instance_of::<pyo3::exceptions::PyImportError>(py) => {}
+        Err(e) => return Err(e),
     }
     for root in tzpath(py) {
         let root_path = PathBuf::from(&root);
@@ -487,6 +351,85 @@ fn available_iana_timezones_impl(py: Python<'_>) -> PyResult<Bound<'_, PySet>> {
 #[pyclass(frozen, name = "_TzData", module = "dateutil.tz._tzfile")]
 struct Handle {
     data: TzData,
+}
+
+/// `dateutil.tz._tzfile._ttinfo`.
+#[pyclass(frozen, name = "_ttinfo", module = "dateutil.tz._tzfile")]
+struct PyTtinfo {
+    inner: Ttinfo,
+}
+
+#[pymethods]
+impl PyTtinfo {
+    #[getter]
+    fn utcoff<'py>(&self, py: Python<'py>) -> PyResult<Obj<'py>> {
+        timedelta(py, self.inner.utcoff)
+    }
+
+    #[getter]
+    fn dstoff<'py>(&self, py: Python<'py>) -> PyResult<Obj<'py>> {
+        timedelta(py, self.inner.dstoff)
+    }
+
+    #[getter]
+    fn tzname(&self) -> String {
+        self.inner.tzname.clone()
+    }
+}
+
+/// `dateutil.tz._tzfile._TZStr`: the footer rule of a zone.
+#[pyclass(frozen, name = "_TZStr", module = "dateutil.tz._tzfile")]
+struct PyTzStr {
+    inner: TzStr,
+}
+
+#[pymethods]
+impl PyTzStr {
+    #[getter]
+    fn std(&self, py: Python<'_>) -> PyResult<Py<PyTtinfo>> {
+        Py::new(
+            py,
+            PyTtinfo {
+                inner: self.inner.std.clone(),
+            },
+        )
+    }
+
+    #[getter]
+    fn dst(&self, py: Python<'_>) -> PyResult<Py<PyTtinfo>> {
+        Py::new(
+            py,
+            PyTtinfo {
+                inner: self.inner.dst.clone(),
+            },
+        )
+    }
+
+    #[getter]
+    fn dst_diff(&self) -> i64 {
+        self.inner.dst_diff
+    }
+
+    fn transitions(&self, year: i64) -> (i64, i64) {
+        self.inner.transitions(year)
+    }
+}
+
+fn tz_after<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py>> {
+    let h = data_of(v(a, 0)?, "_tz_after")?;
+    match &h.get().data.tz_after {
+        TzAfter::Fixed(t) => Ok(Py::new(py, PyTtinfo { inner: t.clone() })?
+            .into_bound(py)
+            .into_any()),
+        TzAfter::Rule(r) => Ok(Py::new(
+            py,
+            PyTzStr {
+                inner: (**r).clone(),
+            },
+        )?
+        .into_bound(py)
+        .into_any()),
+    }
 }
 
 static CLASS: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
@@ -990,6 +933,7 @@ fn build_class(py: Python<'_>) -> PyResult<Obj<'_>> {
         ),
     )?;
     set("key", property(py, "tzfile.key", tz_key))?;
+    set("_tz_after", property(py, "tzfile._tz_after", tz_after))?;
     set(
         "is_ambiguous",
         method(
@@ -1073,9 +1017,9 @@ pub fn populate(tz: &Bound<'_, PyModule>, tz_tz: &Bound<'_, PyModule>) -> PyResu
     let _ = UNPICKLE.set(py, unpickle.clone().into_any().unbind());
     tzfile_mod.add("tzfile", &cls)?;
     tzfile_mod.add("_unpickle", &unpickle)?;
+    tzfile_mod.add_class::<PyTzStr>()?;
+    tzfile_mod.add_class::<PyTtinfo>()?;
     tz.add("_tzfile", &tzfile_mod)?;
-
-    reset_from_env(py, 2)?;
 
     let warn_ns = PyDict::new(py);
     warn_ns.set_item("__module__", "dateutil.tz.tz")?;
@@ -1090,17 +1034,8 @@ pub fn populate(tz: &Bound<'_, PyModule>, tz_tz: &Bound<'_, PyModule>) -> PyResu
         warn_ns,
     ))?;
 
-    let reset = PyCFunction::new_closure(
-        py,
-        Some(c"reset_tzpath"),
-        None,
-        |args: &Bound<'_, PyTuple>, kw: Option<&Bound<'_, PyDict>>| -> PyResult<Py<PyAny>> {
-            let vals = bind("reset_tzpath", &["to"], 0, args, kw)?;
-            reset_tzpath_impl(args.py(), opt(&vals, 0).cloned())?;
-            Ok(args.py().None())
-        },
-    )?;
-    reset.setattr("__module__", "zoneinfo._tzpath").ok();
+    let zoneinfo = py.import("zoneinfo")?;
+    let reset = zoneinfo.getattr("reset_tzpath")?;
     let avail = PyCFunction::new_closure(
         py,
         Some(c"available_iana_timezones"),
@@ -1119,7 +1054,7 @@ pub fn populate(tz: &Bound<'_, PyModule>, tz_tz: &Bound<'_, PyModule>) -> PyResu
         None,
         |args: &Bound<'_, PyTuple>, _kw: Option<&Bound<'_, PyDict>>| -> PyResult<Py<PyAny>> {
             let name: String = args.get_item(0)?.extract()?;
-            Ok(tz_getattr(args.py(), &name)?.unbind())
+            Ok(tz_getattr(args.py(), "dateutil.tz", &name)?.unbind())
         },
     )?;
 
@@ -1131,6 +1066,48 @@ pub fn populate(tz: &Bound<'_, PyModule>, tz_tz: &Bound<'_, PyModule>) -> PyResu
         m.add("available_iana_timezones", &avail)?;
     }
     tz.add("reset_tzpath", &reset)?;
+    // `dateutil.tz._tzpath`: a thin module over the zoneinfo helpers, as in the original.
+    let tzpath_mod = PyModule::new(py, "dateutil.tz._tzpath")?;
+    tzpath_mod.add("reset_tzpath", &reset)?;
+    tzpath_mod.add(
+        "InvalidTZPathWarning",
+        zoneinfo.getattr("InvalidTZPathWarning")?,
+    )?;
+    let tzpath_getattr = PyCFunction::new_closure(
+        py,
+        Some(c"__getattr__"),
+        None,
+        |args: &Bound<'_, PyTuple>, _kw: Option<&Bound<'_, PyDict>>| -> PyResult<Py<PyAny>> {
+            let name: String = args.get_item(0)?.extract()?;
+            if name == "TZPATH" {
+                return Ok(tz_getattr(args.py(), "dateutil.tz._tzpath", &name)?.unbind());
+            }
+            Err(pyo3::exceptions::PyAttributeError::new_err(format!(
+                "Module 'dateutil.tz._tzpath' has no attribute '{name}'"
+            )))
+        },
+    )?;
+    tzpath_mod.add("__getattr__", &tzpath_getattr)?;
+    tz.add("_tzpath", &tzpath_mod)?;
     tz.add("__getattr__", &getattr_fn)?;
+    let module_ref = tz.clone().unbind();
+    let dir_fn = PyCFunction::new_closure(
+        py,
+        Some(c"__dir__"),
+        None,
+        move |args: &Bound<'_, PyTuple>, _kw: Option<&Bound<'_, PyDict>>| -> PyResult<Py<PyAny>> {
+            let py = args.py();
+            let mut names: Vec<String> = module_ref
+                .bind(py)
+                .getattr("__dict__")?
+                .try_iter()?
+                .map(|k| k.and_then(|k| k.extract::<String>()))
+                .collect::<PyResult<_>>()?;
+            names.push("TZPATH".to_string());
+            names.sort();
+            Ok(pyo3::types::PyList::new(py, names)?.into_any().unbind())
+        },
+    )?;
+    tz.add("__dir__", &dir_fn)?;
     Ok(())
 }

@@ -367,7 +367,8 @@ fn clamped_year(ts: i64) -> i64 {
 }
 
 impl TzStr {
-    fn transitions(&self, year: i64) -> (i64, i64) {
+    /// DST start and end of `year` as local timestamps.
+    pub fn transitions(&self, year: i64) -> (i64, i64) {
         (self.start.year_to_epoch(year), self.end.year_to_epoch(year))
     }
 

@@ -3,6 +3,7 @@
 //! Attribute values are arbitrary Python numbers (ints, floats, Decimals...), so the
 //! arithmetic runs on Python objects; only integer fast paths use the core crate.
 
+use super::tz_core::{Body, Vals};
 use dateutil_port_core::relativedelta::{is_leap, month_length, sign};
 use pyo3::exceptions::{PyAssertionError, PyIndexError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -355,6 +356,47 @@ fn month_len<'py>(py: Python<'py>, year: &Obj<'py>, month: &Obj<'py>) -> PyResul
     month_len_generic(py, year, month)
 }
 
+static ILLEGAL_MONTH: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+
+/// `calendar.IllegalMonthError(month)` as a ready-to-raise error.
+pub(crate) fn illegal_month_error(py: Python<'_>, month: &Obj<'_>) -> PyResult<PyErr> {
+    let cls = ILLEGAL_MONTH.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
+        let b = py.import("builtins")?;
+        let ns = PyDict::new(py);
+        ns.set_item("__module__", "calendar")?;
+        ns.set_item(
+            "__str__",
+            super::tz_core::method(
+                py,
+                "IllegalMonthError.__str__",
+                &["self"],
+                1,
+                illegal_month_str,
+            )?,
+        )?;
+        let bases = PyTuple::new(py, [b.getattr("ValueError")?, b.getattr("IndexError")?])?;
+        Ok(b.getattr("type")?
+            .call1(("IllegalMonthError", bases, ns))?
+            .unbind())
+    })?;
+    let inst = cls.bind(py).call1((month,))?;
+    inst.setattr("month", month)?;
+    Ok(PyErr::from_value(inst))
+}
+
+fn illegal_month_str<'py>(_py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py>> {
+    let slf = a
+        .first()
+        .and_then(|o| o.clone())
+        .ok_or_else(|| PyTypeError::new_err("missing argument"))?;
+    let month = slf.getattr("month")?;
+    Ok(PyString::new(
+        slf.py(),
+        &format!("bad month number {}; must be 1-12", month.repr()?),
+    )
+    .into_any())
+}
+
 /// `calendar.monthrange(year, month)[1]` for arbitrary objects.
 fn month_len_generic<'py>(
     py: Python<'py>,
@@ -362,10 +404,7 @@ fn month_len_generic<'py>(
     month: &Obj<'py>,
 ) -> PyResult<Obj<'py>> {
     if !(month.ge(1)? && month.le(12)?) {
-        return Err(PyValueError::new_err(format!(
-            "bad month number {}; must be 1-12",
-            month.str()?
-        )));
+        return Err(illegal_month_error(py, month)?);
     }
     let y = if year.ge(1)? && year.le(9999)? {
         year.clone()
@@ -528,6 +567,7 @@ fn rd_add<'py>(slf: &Obj<'py>, other: &Obj<'py>) -> PyResult<Py<PyAny>> {
     if slf.getattr("leapdays")?.is_truthy()? && month.gt(2)? && py_isleap(&year)? {
         days = days.add(slf.getattr("leapdays")?)?;
     }
+    let replaced = other.call_method("replace", (), Some(&repl))?;
     let td = timedelta(
         py,
         &[
@@ -538,7 +578,7 @@ fn rd_add<'py>(slf: &Obj<'py>, other: &Obj<'py>) -> PyResult<Py<PyAny>> {
             ("microseconds", &slf.getattr("microseconds")?),
         ],
     )?;
-    let mut ret = other.call_method("replace", (), Some(&repl))?.add(td)?;
+    let mut ret = replaced.add(td)?;
     let wd = slf.getattr("weekday")?;
     if wd.is_truthy()? {
         let weekday = wd.getattr("weekday")?;
@@ -1186,11 +1226,50 @@ pub fn make_relativedelta<'py>(
 }
 
 /// Add this task's classes, functions and constants to its module.
+fn radd_body<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py>> {
+    let (slf, other) = two(py, a)?;
+    slf.call_method1("__add__", (other,))
+}
+
+fn rsub_body<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py>> {
+    let (slf, other) = two(py, a)?;
+    slf.call_method0("__neg__")?
+        .call_method1("__radd__", (other,))
+}
+
+fn rmul_body<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<Obj<'py>> {
+    let (slf, other) = two(py, a)?;
+    slf.call_method1("__mul__", (other,))
+}
+
+fn two<'py>(py: Python<'py>, a: Vals<'_, 'py>) -> PyResult<(Obj<'py>, Obj<'py>)> {
+    let get = |i: usize| -> PyResult<Obj<'py>> {
+        a.get(i)
+            .and_then(|o| o.clone())
+            .ok_or_else(|| PyTypeError::new_err("missing argument"))
+    };
+    let _ = py;
+    Ok((get(0)?, get(1)?))
+}
+
 pub fn populate(module: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = module.py();
     let wds = weekday_instances(py)?;
     module.add_class::<RelativeDelta>()?;
     module.add_class::<Weekday>()?;
+    // Plain methods, so `rd.__radd__(x)` keeps `self` first as in the original (PyO3's
+    // reflected slot wrappers swap the operands on an explicit call).
+    let cls = py.get_type::<RelativeDelta>();
+    for (name, qual, body) in [
+        ("__radd__", "relativedelta.__radd__", radd_body as Body),
+        ("__rsub__", "relativedelta.__rsub__", rsub_body as Body),
+        ("__rmul__", "relativedelta.__rmul__", rmul_body as Body),
+    ] {
+        cls.setattr(
+            name,
+            super::tz_core::method(py, qual, &["self", "other"], 2, body)?,
+        )?;
+    }
     for (name, i) in ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
         .into_iter()
         .zip(0..)

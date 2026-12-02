@@ -1,6 +1,10 @@
 //! Pure logic for the `tz` core classes: Python-style argument binding for the
 //! factory metaclasses' `__call__` and `repr` formatting.
 
+mod local;
+
+pub use local::{floor_to_i64, local_isdst_at};
+
 use crate::error::{DateutilError, Result};
 
 /// Where a bound parameter's value comes from.
@@ -131,14 +135,9 @@ pub struct LocalZone {
 }
 
 impl LocalZone {
-    /// The host zone of the gate image: UTC.
+    /// The local zone as `time` reports it now: reads `TZ` (or `/etc/localtime`) at call time.
     pub fn host() -> Self {
-        LocalZone {
-            timezone: 0,
-            altzone: 0,
-            daylight: false,
-            tzname: ("UTC".to_string(), "UTC".to_string()),
-        }
+        local::current_zone()
     }
 }
 

@@ -499,3 +499,59 @@ labelled #125 here and landing on main as #129).
   and drop saved probe targets when regressions flush (also at the start of hardening). Two new tests in
   tests/test_surface_probes.py fail on the old code; those plus test_compare.py and
   test_orchestration_guards.py pass (56). Paused the run with `pause`, then resumed.
+
+### H8. The Python 3.13 gate couldn't import the port (23:45 UTC)
+- The report phase's `differential_py3.13` gate stopped with pytest exit 3: "Frozen object named
+  'importlib.machinery' is invalid". Python 3.13 audits a frozen standard module's unmarshalling, and the
+  port worker's guard refused it. Fix 11aadab allows only `FrozenImporter.exec_module`'s own
+  `_imp.get_frozen_object(name)` call. Direct unmarshalling stays refused. The new test in
+  tests/test_port_guard.py fails on the old code with the run's error; the file's 10 tests pass.
+  Reran with `--redo report`.
+
+## Final report, fourth run (harden through report, ended 00:01 UTC 2026-12-02)
+
+**Result: "matched on what was tested" on Python 3.12. Python 3.13 does not match (a port bug, see below).**
+
+Required gates on main, all passing:
+- main_integrity, main_rust_quality, main_license and main_build pass.
+- main_differential found no differences across 118,006 calls (436,725 in hardening's long run).
+- main_upstream_tests 4352/4352, holdout_tests 5061/5061, plain_replay 100/100.
+- fuzz: 9 targets, no crashes; it ran again after the report because main had changed.
+
+Other gates:
+- Passing: canaries 150/150, coverage 86.3% of the original, rust_coverage 81.5% of lines,
+  self_comparison (passing since H7, so strengthened checks are kept).
+- rust_mutation FAIL, not required. Results were 64% at 21:16, then 48% and 41% (minimum 60%).
+  The mutant sample changes each cycle (33–37 mutants), so the score moves. The 22 missed mutants are
+  listed in CONFORMANCE.md.
+- cleanup and performance-1: the agents changed nothing.
+- domain_review shows FAIL. It lists the 23 domain gaps that D2 accepted.
+- **differential_py3.13 FAIL, 439 kinds of difference.** This is a real port bug, not the harness. The
+  bindings build class methods as `classmethod(<port descriptor>)` and rely on `classmethod` passing
+  `__get__` through to the descriptor. Python 3.13 removed that, so `_timelex.split`, and with it every
+  `parser.parse`, raises `TypeError: 'builtins.function' object is not callable`. Affected:
+  parser.parse (335 kinds), rrule.rrulestr (85) and tz.tzical (19). By design the `--also-python` gate
+  only informs a person, and agents don't fix it (README). The fix is a `__call__` on `MethodDescr`
+  in `mods/tz_core.rs`, or real classmethod descriptors. It is held for the user.
+
+Approved differences: none. Held for a person: 5. All are from final_parity; D5–D8 settled them, and
+none is an approved difference.
+
+Python imports approved (by the user, D7): zoneinfo, tzdata, importlib.resources. `warnings` was refused (D8).
+
+Harness bugs fixed during this run:
+- H1 #112: manifest names no caller can reach.
+- H2 #113: module values compared by repr.
+- H3 #114: gate containers outliving a restart.
+- H4 #115: an argument failure counted as a crash.
+- H5 #117: package root.
+- H6 #125: outdated package root.
+- H7 (f4f124e): probe differences saved as unreplayable regressions.
+- H8 (11aadab): the 3.13 frozen-import guard.
+
+Sessions and cost: 85 sessions, ~$42.30 API-equivalent (the status figure).
+Wall-clock time: 07:15 UTC 2026-11-29 to 00:01 UTC 2026-12-02, about 64.8 hours, including pauses and
+waits for decisions.
+
+`ports/dateutil` now holds the finished main port (b495927), CONFORMANCE.md and checks/. UNMERGED.md and
+the patch are removed, because the last attempt merged.

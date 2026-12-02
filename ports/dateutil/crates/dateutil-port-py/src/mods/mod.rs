@@ -7,6 +7,7 @@ pub mod rrule;
 pub mod tz_core;
 pub mod tz_file;
 pub mod tz_parser;
+pub mod tzdata_impl;
 pub mod utils;
 pub mod zoneinfo;
 pub mod zoneinfo_rebuild;

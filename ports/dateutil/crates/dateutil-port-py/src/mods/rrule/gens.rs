@@ -118,6 +118,7 @@ struct Run {
     cur: Option<Cursor>,
     batches: u64,
     bad_interval: Option<String>,
+    bad_setpos: Option<String>,
     done: bool,
 }
 
@@ -159,8 +160,9 @@ fn bad_interval_message(freq: i64, interval: &Obj<'_>) -> String {
         WEEKLY => {
             if is_float {
                 "'float' object cannot be interpreted as an integer".to_string()
-            } else if t == "str" {
-                "unsupported operand type(s) for +: 'int' and 'str'".to_string()
+            } else if matches!(t.as_str(), "str" | "bytes" | "bytearray" | "tuple" | "list") {
+                // `interval * 7` repeats the sequence; the `+` with an int then fails.
+                format!("unsupported operand type(s) for +: 'int' and '{t}'")
             } else {
                 format!("unsupported operand type(s) for *: '{t}' and 'int'")
             }
@@ -174,6 +176,22 @@ fn bad_interval_message(freq: i64, interval: &Obj<'_>) -> String {
         }
         _ => format!("'{t}' object cannot be interpreted as an integer"),
     }
+}
+
+/// `self.eastermask[eyday + offset] = 1` for an offset that is not an int.
+fn check_easter_offset(off: &Obj<'_>) -> PyResult<()> {
+    if off.is_instance_of::<pyo3::types::PyInt>() {
+        return Ok(());
+    }
+    let py = off.py();
+    let sum = 0_i64.into_pyobject(py)?.into_any().add(off)?;
+    if sum.is_instance_of::<pyo3::types::PyInt>() || sum.hasattr("__index__")? {
+        return Ok(());
+    }
+    Err(PyTypeError::new_err(format!(
+        "list indices must be integers or slices, not {}",
+        type_name(&sum)
+    )))
 }
 
 impl RRuleGen {
@@ -214,9 +232,27 @@ impl RRuleGen {
         p.bymonth = seq_num(&bymonth)?;
         p.byweekno = seq_num(&byweekno)?;
         p.byyearday = seq_num(&byyearday)?;
+        if byeaster.is_truthy()? {
+            for off in byeaster.try_iter()? {
+                check_easter_offset(&off?)?;
+            }
+        }
         p.byeaster = seq_num(&byeaster)?;
         p.bymonthday = seq_num(&bymonthday)?;
         p.bynmonthday = seq_num(&bynmonthday)?;
+        let mut bad_setpos = None;
+        if bysetpos.is_truthy()? {
+            for pos in bysetpos.try_iter()? {
+                let pos = pos?;
+                if !pos.is_instance_of::<pyo3::types::PyInt>() && !pos.hasattr("__index__")? {
+                    bad_setpos = Some(format!(
+                        "list indices must be integers or slices, not {}",
+                        type_name(&pos)
+                    ));
+                    break;
+                }
+            }
+        }
         p.bysetpos = seq_num(&bysetpos)?;
         p.byweekday = seq_num(&byweekday)?;
         let bynw = rr.getattr("_bynweekday")?;
@@ -284,6 +320,7 @@ impl RRuleGen {
             cur: None,
             batches: 0,
             bad_interval,
+            bad_setpos,
             done: false,
         })
     }
@@ -323,7 +360,19 @@ impl RRuleGen {
                         .is_truthy()?
                     {
                         if let Some(c) = run.count.take() {
-                            let c = c.bind(py).sub(1)?;
+                            let c = c.bind(py).sub(1).map_err(|e| {
+                                if e.is_instance_of::<PyTypeError>(py) {
+                                    let m = e.value(py).to_string();
+                                    if let Some(rest) =
+                                        m.strip_prefix("unsupported operand type(s) for -:")
+                                    {
+                                        return PyTypeError::new_err(format!(
+                                            "unsupported operand type(s) for -=:{rest}"
+                                        ));
+                                    }
+                                }
+                                e
+                            })?;
                             let neg = c.rich_compare(0, CompareOp::Lt)?.is_truthy()?;
                             run.count = Some(c.unbind());
                             if neg {
@@ -336,6 +385,11 @@ impl RRuleGen {
                 }
                 Ok(None) => {
                     py.check_signals()?;
+                    if run.batches == 0 {
+                        if let Some(msg) = &run.bad_setpos {
+                            return Err(PyTypeError::new_err(msg.clone()));
+                        }
+                    }
                     if run.batches > 0 {
                         if let Some(msg) = &run.bad_interval {
                             return Err(PyTypeError::new_err(msg.clone()));

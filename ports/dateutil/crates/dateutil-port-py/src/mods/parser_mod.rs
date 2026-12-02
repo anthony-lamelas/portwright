@@ -775,7 +775,10 @@ fn build_slotted<'py>(
 fn month_days(year: &Obj<'_>, month: &Obj<'_>) -> PyResult<i64> {
     let ok = cmp_i(month, CompareOp::Ge, 1)? && cmp_i(month, CompareOp::Le, 12)?;
     if !ok {
-        return value_err(format!("bad month number {}; must be 1-12", month.repr()?));
+        return Err(super::relativedelta::illegal_month_error(
+            month.py(),
+            month,
+        )?);
     }
     let m: i64 = month.extract()?;
     let r: i64 = year.rem(400)?.extract()?;

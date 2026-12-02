@@ -22,16 +22,27 @@ fn type_name(obj: &Bound<'_, PyAny>) -> String {
         .unwrap_or_default()
 }
 
+/// The `method` argument: `None` inside means "omitted"; an explicit Python `None` is kept.
+struct MethodArg<'py>(Option<Bound<'py, PyAny>>);
+
+impl<'a, 'py> FromPyObject<'a, 'py> for MethodArg<'py> {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        Ok(Self(Some(obj.to_owned())))
+    }
+}
+
 /// `easter(year, method=EASTER_WESTERN)`: the date of Easter Sunday.
 #[pyfunction]
-#[pyo3(signature = (year, method=None))]
+#[pyo3(signature = (year, method=MethodArg(None)))]
 fn easter<'py>(
     py: Python<'py>,
     year: &Bound<'py, PyAny>,
-    method: Option<&Bound<'py, PyAny>>,
+    method: MethodArg<'py>,
 ) -> PyResult<Bound<'py, PyDate>> {
     let default = 3_i64.into_pyobject(py)?.into_any();
-    let method = method.unwrap_or(&default);
+    let method = method.0.as_ref().unwrap_or(&default);
     // `1 <= method <= 3`
     let one = 1_i64.into_pyobject(py)?;
     let three = 3_i64.into_pyobject(py)?;
