@@ -34,8 +34,9 @@ pub struct TzData {
     pub ttinfo_list: Vec<Ttinfo>,
     /// Transition times (UTC).
     pub trans_utc: Vec<i64>,
-    /// Transition times as local timestamps for `fold` 0 and 1.
-    pub trans_local: [Vec<i64>; 2],
+    /// Transition times as local timestamps for `fold` 0 and 1. Wider than the file's
+    /// 64-bit times, so adding an offset can't overflow (Python integers don't).
+    pub trans_local: [Vec<i128>; 2],
     /// Time type of each transition (with inferred DST offsets).
     pub ttinfos: Vec<Ttinfo>,
     /// Time type before the first transition.
@@ -49,7 +50,7 @@ pub struct TzData {
 }
 
 /// `bisect.bisect_right`, probing in the same order (the lists are not validated as sorted).
-fn bisect_right(a: &[i64], x: i64) -> usize {
+fn bisect_right<T: Ord + Copy>(a: &[T], x: T) -> usize {
     let (mut lo, mut hi) = (0, a.len());
     while lo < hi {
         let mid = (lo + hi) / 2;
@@ -154,9 +155,11 @@ fn utcoff_to_dstoff(
                 .iter()
                 .copied()
                 .filter(|c| {
-                    clear_cut
-                        .iter()
-                        .any(|(ts, d)| d == c && (ts - ti).abs() <= DST_CONSENSUS_WINDOW)
+                    clear_cut.iter().any(|(ts, d)| {
+                        d == c
+                            && (i128::from(*ts) - i128::from(ti)).abs()
+                                <= i128::from(DST_CONSENSUS_WINDOW)
+                    })
                 })
                 .collect();
             if consensus.len() == 1 {
@@ -177,12 +180,13 @@ fn ts_to_local(
     trans_idx: &[u8],
     trans_utc: &[i64],
     utcoffsets: &[i64],
-) -> Result<[Vec<i64>; 2], BuildError> {
+) -> Result<[Vec<i128>; 2], BuildError> {
     if trans_utc.is_empty() {
         return Ok([Vec::new(), Vec::new()]);
     }
     let off = |idx: usize| utcoffsets.get(idx).copied().ok_or(BuildError::Index);
-    let mut wall = [trans_utc.to_vec(), trans_utc.to_vec()];
+    let wide: Vec<i128> = trans_utc.iter().map(|&t| i128::from(t)).collect();
+    let mut wall = [wide.clone(), wide];
     let first = usize::from(*trans_idx.first().ok_or(BuildError::Index)?);
     let (mut o0, mut o1) = if utcoffsets.len() > 1 {
         (off(0)?, off(first)?)
@@ -193,16 +197,16 @@ fn ts_to_local(
         std::mem::swap(&mut o0, &mut o1);
     }
     let [w0, w1] = &mut wall;
-    *w0.first_mut().ok_or(BuildError::Index)? += o0;
-    *w1.first_mut().ok_or(BuildError::Index)? += o1;
+    *w0.first_mut().ok_or(BuildError::Index)? += i128::from(o0);
+    *w1.first_mut().ok_or(BuildError::Index)? += i128::from(o1);
     for i in 1..trans_idx.len() {
         let mut o0 = off(usize::from(*trans_idx.get(i - 1).ok_or(BuildError::Index)?))?;
         let mut o1 = off(usize::from(*trans_idx.get(i).ok_or(BuildError::Index)?))?;
         if o1 > o0 {
             std::mem::swap(&mut o0, &mut o1);
         }
-        *w0.get_mut(i).ok_or(BuildError::Index)? += o0;
-        *w1.get_mut(i).ok_or(BuildError::Index)? += o1;
+        *w0.get_mut(i).ok_or(BuildError::Index)? += i128::from(o0);
+        *w1.get_mut(i).ok_or(BuildError::Index)? += i128::from(o1);
     }
     Ok(wall)
 }
@@ -323,12 +327,13 @@ impl TzData {
         let (Some(&first), Some(&last)) = (lt.first(), lt.last()) else {
             return self.after_last(ts, fold, year, false);
         };
-        if ts < first {
+        let wide = i128::from(ts);
+        if wide < first {
             Ok(self.tti_before.clone())
-        } else if ts > last {
+        } else if wide > last {
             self.after_last(ts, fold, year, true)
         } else {
-            let idx = bisect_right(lt, ts).saturating_sub(1);
+            let idx = bisect_right(lt, wide).saturating_sub(1);
             Ok(self.ttinfos.get(idx).cloned())
         }
     }
@@ -345,7 +350,9 @@ impl TzData {
                 let tti = rule.get_trans_info(ts, year()?, fold);
                 let last_tti = if has_trans { self.ttinfos.last() } else { None };
                 if let (Some(last), Some(&last_trans)) = (last_tti, self.trans_utc.last()) {
-                    if tti.utcoff != last.utcoff && ts - tti.utcoff < last_trans {
+                    if tti.utcoff != last.utcoff
+                        && i128::from(ts) - i128::from(tti.utcoff) < i128::from(last_trans)
+                    {
                         return Ok(Some(last.clone()));
                     }
                 }
@@ -402,7 +409,8 @@ impl TzData {
                     self.tti_before.as_ref()
                 };
                 let Some(prev) = prev else { return Ok(None) };
-                fold = prev.utcoff - tti.utcoff > ts - last;
+                fold = i128::from(prev.utcoff) - i128::from(tti.utcoff)
+                    > i128::from(ts) - i128::from(last);
             }
             return Ok(Some((tti.clone(), fold)));
         }
@@ -427,7 +435,53 @@ impl TzData {
         };
         let at = idx.checked_sub(1).and_then(|i| self.trans_utc.get(i));
         let Some(&at) = at else { return Ok(None) };
-        let fold = prev.utcoff - tti.utcoff > ts - at;
+        let fold =
+            i128::from(prev.utcoff) - i128::from(tti.utcoff) > i128::from(ts) - i128::from(at);
         Ok(Some((tti, fold)))
+    }
+}
+
+#[cfg(test)]
+mod overflow_tests {
+    use super::*;
+    use crate::tz_file::{load_data, MemStream};
+
+    /// The fuzz gate's tzfile_load crash: extreme 64-bit transition times made the DST
+    /// consensus window's `(ts - ti).abs()` overflow. Python integers don't (D10).
+    #[test]
+    fn fuzz_crash_input_builds_without_overflow() {
+        let bytes = include_bytes!("overflow-crash.tzif").to_vec();
+        let mut stream = MemStream::new(bytes);
+        if let Ok(raw) = load_data(&mut stream) {
+            let _ = TzData::build(&raw);
+        }
+    }
+
+    fn raw(trans_utc: Vec<i64>) -> RawData {
+        RawData {
+            trans_idx: vec![0, 1],
+            trans_utc,
+            utcoff: vec![3600, -3600],
+            isdst: vec![0, 1],
+            abbr: vec!["A".to_string(), "B".to_string()],
+            tz_str: None,
+        }
+    }
+
+    #[test]
+    fn local_transition_times_past_i64_are_exact() {
+        let data = TzData::build(&raw(vec![i64::MIN, i64::MAX])).expect("builds");
+        let max = i128::from(i64::MAX);
+        let min = i128::from(i64::MIN);
+        assert_eq!(data.trans_local[0], vec![min + 3600, max + 3600]);
+        assert_eq!(data.trans_local[1], vec![min + 3600, max - 3600]);
+    }
+
+    #[test]
+    fn lookups_against_extreme_transitions_do_not_overflow() {
+        let data = TzData::build(&raw(vec![i64::MIN, i64::MIN + 1])).expect("builds");
+        let ok = |_: ()| -> Result<i64, ()> { Ok(2020) };
+        assert!(data.fromutc(1_600_000_000, || ok(())).is_ok());
+        assert!(data.find_trans(1_600_000_000, 0, || ok(())).is_ok());
     }
 }

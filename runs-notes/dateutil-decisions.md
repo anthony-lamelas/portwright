@@ -578,3 +578,38 @@ the patch are removed, because the last attempt merged.
   raise PanicException where the original, with unbounded integers, works. It is input-handling for
   untrusted files and outside D9's scope, so it is held for the coordinator and not fixed. The crash
   input is in the port's `fuzz/artifacts/tzfile_load/`.
+
+### D10. Overflow in tz file arithmetic (coordinator's request, 00:24 UTC 2026-12-02)
+- The coordinator asked for this fix to be made the same way as D9. Match the original, whose
+  integers are unbounded: widen the arithmetic, and don't use checked arithmetic that raises.
+  Keep the change to overflow fixes only.
+- Reviewed all of `tz_file/`. In `loader.rs`, header counts and offsets come from 32-bit fields. In
+  `tzstr.rs`, footer offsets have at most 3 digits, and timestamps from datetimes stay within years
+  1–9999. Neither can overflow. Four spots in `data.rs` could, all on 64-bit transition times read
+  from the file:
+  - the DST consensus window `(ts - ti).abs()` (the fuzz crash);
+  - `ts_to_local` adding an offset to each transition. `trans_local` is now `i128`. It is internal
+    to Rust, since Python only sees an opaque handle;
+  - `fromutc`'s `ts - last` and `ts - at`;
+  - `after_last`'s `ts - utcoff < last_trans`. This can't overflow; it was widened to keep the
+    arithmetic consistent.
+- Port commit e0dba7c (`crates/dateutil-port-core/src/tz_file/data.rs`): all four now use i128.
+  `bisect_right` is generic. Nothing else changed.
+- Regression: the crash input is now `src/tz_file/overflow-crash.tzif`, replayed by a Rust unit test.
+  It runs in main_rust_quality's `cargo test`, along with two more tests: local times past
+  `i64::MAX` are exact, and lookups against `i64::MIN` transitions don't overflow.
+- Checked against the original, outside the gates:
+  - On the crash file, both raise the same `ValueError: Invalid STD offset in MMMJ`.
+  - Three crafted v2 files with transitions at `i64::MIN`/`i64::MAX` give identical utcoffset, dst,
+    tzname, datetime_ambiguous and fromutc results on 5 dates from year 1 to year 9999. Only object
+    addresses differ.
+- Reran with `--redo report` (no agent rounds), 00:29–00:43 UTC. Everything passes and the report
+  reads "matched on what was tested":
+  - main_integrity, main_rust_quality, main_license, main_build;
+  - main_differential: no differences in 118,006 calls;
+  - main_upstream_tests 4352/4352, plain_replay 100/100, holdout_tests 5061/5061;
+  - differential_py3.13: no differences in 118,588 calls;
+  - fuzz: 9 targets × 120 s, no crashes.
+- The harness has no option for the fuzz gate's budget (`fuzz_seconds` is fixed at 120 in config).
+  libFuzzer picks a new random seed each run, so I also ran the fuzz gate's code by hand at 600 s per
+  target. Result: (running; see the next entry).
