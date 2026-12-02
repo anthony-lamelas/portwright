@@ -241,6 +241,18 @@ pub(crate) struct MethodDescr {
 
 #[pymethods]
 impl MethodDescr {
+    /// Called unbound, as a plain function is. Python 3.13's classmethod no longer
+    /// calls the wrapped object's `__get__`; it calls the object with the class first.
+    #[pyo3(signature = (*args, **kwargs))]
+    fn __call__(
+        &self,
+        py: Python<'_>,
+        args: &Bound<'_, PyTuple>,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Py<PyAny>> {
+        Ok(self.func.bind(py).call(args, kwargs)?.unbind())
+    }
+
     fn __get__<'py>(
         &self,
         py: Python<'py>,

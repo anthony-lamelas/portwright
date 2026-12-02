@@ -4,10 +4,13 @@
 
 - **Original:** https://github.com/dateutil/dateutil at commit `a78cbd81d5d03b5f126eb36edb92bca78972c804`
 
-- **Result:** matched on what was tested
+- **Result:** not conforming
 
 
 This report shows the port matched the original on the inputs tested. It doesn't prove the two are equivalent.
+
+## Why this isn't a full pass
+- `fuzz` failed: crashes in tzfile_load
 
 ## Gates
 | Gate | Result | Detail |
@@ -15,9 +18,9 @@ This report shows the port matched the original on the inputs tested. It doesn't
 | canaries | pass | caught 150/150 planted bugs (100%, minimum 85%) |
 | cleanup | FAIL | the agent changed nothing |
 | coverage | pass | checks reach 86.3% of the original (minimum 80%) |
-| differential_py3.13 | FAIL | Python 3.13: 439 kinds of difference |
+| differential_py3.13 | pass | Python 3.13: no differences for all APIs across 118588 calls |
 | domain_review | FAIL | 23 inputs reach behavior outside the library's own code, in any API receiving int arguments (relativedelta, rrule, easter, tzoffset), easter.easter, parser.ParserError / UnknownTimezoneWarning / tz warnings / rebuild, parser.isoparser.isoparse / parse_isodate / parse_isotime / parse_tzstr, parser.parse, parser.parse / parser.parser.parse, parser.parse / parserinfo, parser.parse / parserinfo / isoparse / rrule / utils.today / tz.tzlocal, parser.parse tzinfos, relativedelta.relativedelta, rrule.rrule / rrulestr / rruleset, rrule.rrule.between / after / before / rruleset.rdate/exdate/rrule/exrule / rrule.count |
-| fuzz | pass | no crashes in 9 targets, 120s each |
+| fuzz | FAIL | crashes in tzfile_load |
 | holdout_tests | pass | 5061/5061 upstream tests pass |
 | main_build | pass | the Python package builds |
 | main_differential | pass | no differences for all APIs across 118006 calls |
@@ -197,16 +200,16 @@ Median nanoseconds per call on one machine. Below 1.00x means the port is slower
 
 | Benchmark | Original | Port | Speedup |
 | --- | --- | --- | --- |
-| easter_loop | 605 | 189 | 3.19x |
-| gettz_name | 472 | 647 | 0.73x |
-| isoparse | 6,149 | 2,732 | 2.25x |
-| parse_dayfirst | 20,935 | 45,966 | 0.46x |
-| parse_iso | 31,539 | 57,932 | 0.54x |
-| parse_text | 47,483 | 95,764 | 0.50x |
-| rrulestr | 25,779 | 47,429 | 0.54x |
-| tzoffset | 652 | 819 | 0.80x |
-| tzrange | 6,555 | 10,338 | 0.63x |
-| tzstr | 611 | 798 | 0.77x |
+| easter_loop | 618 | 197 | 3.13x |
+| gettz_name | 488 | 635 | 0.77x |
+| isoparse | 6,353 | 2,819 | 2.25x |
+| parse_dayfirst | 20,412 | 45,105 | 0.45x |
+| parse_iso | 32,476 | 59,240 | 0.55x |
+| parse_text | 48,970 | 96,335 | 0.51x |
+| rrulestr | 26,707 | 45,272 | 0.59x |
+| tzoffset | 663 | 825 | 0.80x |
+| tzrange | 6,584 | 10,267 | 0.64x |
+| tzstr | 632 | 809 | 0.78x |
 
 ## Usage
 Cost is Claude Code's client-side estimate of the API-equivalent price, not a bill.

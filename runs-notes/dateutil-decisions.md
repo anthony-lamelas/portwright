@@ -555,3 +555,26 @@ waits for decisions.
 
 `ports/dateutil` now holds the finished main port (b495927), CONFORMANCE.md and checks/. UNMERGED.md and
 the patch are removed, because the last attempt merged.
+
+### D9. Fix the Python 3.13 classmethod bug by hand (coordinator's request, 00:05 UTC 2026-12-02)
+- The coordinator wouldn't move dateutil into main with parse, rrulestr and tzical broken on Python 3.13.
+  They asked for the smallest faithful fix, made by the supervisor and not by an agent round, because
+  agents never see the `--also-python` gate.
+- Fix: port commit 8829249 gives `MethodDescr` in `crates/dateutil-port-py/src/mods/tz_core.rs` a
+  `__call__` that calls the wrapped function unbound, as a plain Python function is called. That is
+  the call Python 3.13's `classmethod` makes now that it no longer passes `__get__` through. 12 lines;
+  nothing else changed.
+- **The 3.13 gate's examples were used to find and fix this bug, so for this bug Python 3.13 no longer
+  counts as an unseen check.**
+- Reran with `--redo report` (no agent rounds), 00:08–00:22 UTC:
+  - Passing: main_integrity, main_rust_quality, main_license, main_build, main_differential (no
+    differences in 118,006 calls), main_upstream_tests 4352/4352, plain_replay, holdout_tests
+    5061/5061, and **differential_py3.13: no differences in 118,588 calls**.
+  - **fuzz FAIL: crashes in tzfile_load.** The report now reads "not conforming".
+- The fuzz crash predates D9. The target uses only `dateutil-port-core`, which D9 didn't touch; the
+  00:01 run missed it and a new random seed found it. Reproduced: `tz_file/data.rs:159`,
+  `(ts - ti).abs()` overflows i64 for extreme transition times in a crafted TZif file (from
+  porter: tz_file, attempt 1). The release build checks overflow, so `gettz`/`tzfile` on such a file
+  raise PanicException where the original, with unbounded integers, works. It is input-handling for
+  untrusted files and outside D9's scope, so it is held for the coordinator and not fixed. The crash
+  input is in the port's `fuzz/artifacts/tzfile_load/`.
