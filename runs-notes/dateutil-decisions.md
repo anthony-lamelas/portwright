@@ -612,4 +612,4 @@ the patch are removed, because the last attempt merged.
   - fuzz: 9 targets × 120 s, no crashes.
 - The harness has no option for the fuzz gate's budget (`fuzz_seconds` is fixed at 120 in config).
   libFuzzer picks a new random seed each run, so I also ran the fuzz gate's code by hand at 600 s per
-  target. Result: (running; see the next entry).
+  target (seeds independent of the gate's run): no crashes in all 9 targets, 600 s each.
