@@ -148,9 +148,10 @@ def run_board(board: TaskBoard, worker, *, max_agents: int = 1, on_error=None) -
     If a usage limit hits, running tasks finish, nothing new starts, and the limit is
     raised so the run can pause and resume later.
     """
+    pool = ThreadPoolExecutor(max_workers=max_agents)
     limit: LimitReached | None = None
-    with ThreadPoolExecutor(max_workers=max_agents) as pool:
-        running = {}
+    running = {}
+    try:
         while True:
             if limit is None:
                 for task_id in board.ready():
@@ -176,6 +177,14 @@ def run_board(board: TaskBoard, worker, *, max_agents: int = 1, on_error=None) -
                     if on_error:
                         on_error(task_id, error)
                     board.finish(task_id, BLOCKED, f"harness error: {error}")
+    except BaseException:
+        # A pause or shutdown: SIGTERM becomes SystemExit here. Leaving a ``with`` block
+        # would first wait for every running task's session and gate (#132), so return at
+        # once. The caller's cleanup stops the containers, the running tasks' claims
+        # expire, and nothing the abandoned workers return reaches the board.
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    pool.shutdown(wait=True)
     if limit is not None:
         raise limit
 

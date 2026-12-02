@@ -119,3 +119,11 @@ Rejected alternatives:
 - Approving the crash as a difference: it isn't harmless, and it would hide real bugs in these methods.
 - Moving the four APIs to a later task: that needs a re-plan (`--redo design`) and would throw away merged work.
 - Letting the task block again and re-planning then: that costs roughly two more agent sessions for the same outcome.
+
+### 13. Paused at the user's request (2026-12-02 01:58 UTC)
+
+The coordinating session relayed the user's request to pause all runs. I stopped keepalive and ran `.venv/bin/python -m portwright.cli pause --run-dir runs/markdown`. The run had reached the port phase: util_serializers, core_markdown, blocks and html_parser had merged, and ext_tables_lists and inline were in flight. It was at 30 sessions, about $26.51 at API rates.
+
+The pause marked the run paused and sent SIGTERM, but the run didn't stop: it waited for both running tasks' sessions and gates (harness issue #132). With the pause marker already recorded, I sent a second SIGTERM to the run process. It stopped within seconds and no containers were left. The workers' last-moment "rejected: gate" lines came from the shutdown. They never reached the board: ext_tables_lists and inline are still claimed with 0 attempts, and their claims will expire on resume. Fixed #132 in `portwright/scheduler.py`, with a test.
+
+To resume, start the run with the command in `/home/user/run-markdown.sh` (the flags in §11) and start keepalive.

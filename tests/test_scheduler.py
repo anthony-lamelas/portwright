@@ -424,3 +424,39 @@ def test_commit_before_scaffold_never_reaches_an_enclosing_repository(tmp_path):
     staged = subprocess.run(["git", "-C", str(outer), "status", "--porcelain"], capture_output=True, text=True).stdout
     assert "A " not in staged
     assert subprocess.run(["git", "-C", str(outer), "rev-parse", "HEAD"], capture_output=True).returncode != 0
+
+
+def test_a_shutdown_leaves_at_once_without_waiting_for_running_tasks(tmp_path):
+    """A pause sent SIGTERM, but the run waited for both agents' sessions and gates (#132)."""
+    import time
+
+    import portwright.scheduler as scheduler
+
+    board = make_board(tmp_path)
+    board.add("a", [])
+    board.add("b", [])
+    release = threading.Event()
+    started = threading.Barrier(3)
+
+    def worker(_):
+        started.wait()
+        release.wait(30)
+        return MERGED
+
+    real_wait = scheduler.wait
+
+    def interrupted(*args, **kwargs):
+        started.wait()
+        raise SystemExit(143)  # what the CLI's SIGTERM handler raises
+
+    scheduler.wait = interrupted
+    try:
+        began = time.monotonic()
+        with pytest.raises(SystemExit):
+            run_board(board, worker, max_agents=2)
+        assert time.monotonic() - began < 5
+    finally:
+        scheduler.wait = real_wait
+        release.set()
+    tasks = board.tasks()
+    assert {task["status"] for task in tasks.values()} == {CLAIMED}  # claims expire on resume
