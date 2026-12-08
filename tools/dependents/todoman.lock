@@ -1,0 +1,21 @@
+# Exact versions for todoman 4.6.0's tests, without humanize (the original or the port is installed separately).
+# Regenerate with: python tools/dependents/run.py --lib humanize --lock
+click==8.5.1
+click-log==0.4.0
+freezegun==1.5.5
+hypothesis==6.170.34
+icalendar==7.3.3
+iniconfig==2.3.1
+packaging==26.4
+parsedatetime==2.6
+pluggy==1.7.0
+pygments==2.21.0
+pytest==9.1.1
+python-dateutil==4.0.0
+pytz==2026.6
+pyxdg==0.28
+sortedcontainers==2.4.0
+typing-extensions==4.16.0
+tzdata==2026.6
+urwid==5.2.1
+wcwidth==0.9.6
