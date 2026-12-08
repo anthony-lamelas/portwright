@@ -238,3 +238,10 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
   - `checks_hash` was re-locked to the current checks (26 files). They match `build/checks-before/strengthen` exactly.
   - Docker had stopped during the wait (a container restart), so the first relaunch exited with "toolchain image isn't built". I restarted Docker; the image was still there.
   - Resumed at 20:47, at harden cycle 1, with harness fixes #125–#134 loaded. Keepalive and the 2-hour fallback were restarted.
+
+### Container restart mid-strengthen again; harness #135 (2026-12-08 23:18–23:40 UTC)
+
+- Cycle 1 after the resume: long1 passed with integrity OK, fuzz passed, and `rust_mutation` passed at 22:57 (26/36, 72%). A container restart at about 23:18 then stopped strengthen session 101 and killed the run, and Docker with it.
+- The checks again held an unvalidated `test_strengthen.py` from session 101. This time the lock matched the checks without it exactly (verified with `hash_tree`: one extra file, nothing missing or changed).
+- **Decided by the agent:** I moved that file to `runs-logs/test_strengthen.interrupted-2.py`, which returns the checks to the exact state the user approved locking at 20:45. No re-lock was needed. Rejected alternative: ask the user again, although nothing new would be locked. Then I restarted Docker and relaunched at 23:22 (harden cycle 1 again), with keepalive.
+- **Harness #135:** a resumed run now does this itself when a checks-before snapshot matches the lock.

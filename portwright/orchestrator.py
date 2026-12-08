@@ -156,6 +156,7 @@ class Porter:
     def run(self) -> dict:
         """Run every unfinished phase. Safe to call again after any interruption."""
         self._adopt_package_root()
+        self._undo_interrupted_check_change()
         for phase in PHASES:
             state = self.run_state.read()
             if phase in state["phases_done"]:
@@ -171,6 +172,27 @@ class Porter:
                 continue
             self.run_state.update(lambda d: d["phases_done"].append(phase))
         return self.run_state.read()
+
+    def _undo_interrupted_check_change(self) -> None:
+        """Put back the locked checks when a stop cut a test-writer stage short.
+
+        The stage snapshots the checks, lets the test writer change them, and keeps the
+        change only after a self-comparison, re-locking at the end. Pygments' run was
+        stopped twice mid-stage (a pause, a container restart): the unvalidated
+        test_strengthen.py stayed in the checks, and the resumed run failed integrity
+        (#135). Only a snapshot identical to the lock is restored, so nothing that wasn't
+        locked can come back, and the lock itself never changes here.
+        """
+        locked = self.run_state.read().get("checks_hash")
+        root = self.paths.build / "checks-before"
+        if not locked or not root.is_dir() or hash_tree(self.paths.checks) == locked:
+            return
+        for before in sorted(root.iterdir()):
+            if before.is_dir() and hash_tree(before) == locked:
+                shutil.rmtree(self.paths.checks)
+                shutil.copytree(before, self.paths.checks)
+                self._log(f"  put back the locked checks: a stop interrupted the test writer's {before.name} stage")
+                return
 
     def _adopt_package_root(self) -> None:
         """Give a port scaffolded before #120 the harness's package root, so a resumed run

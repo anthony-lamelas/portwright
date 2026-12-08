@@ -451,3 +451,32 @@ def test_commit_before_scaffold_never_reaches_an_enclosing_repository(tmp_path):
     staged = subprocess.run(["git", "-C", str(outer), "status", "--porcelain"], capture_output=True, text=True).stdout
     assert "A " not in staged
     assert subprocess.run(["git", "-C", str(outer), "rev-parse", "HEAD"], capture_output=True).returncode != 0
+
+
+def test_a_resumed_run_puts_back_checks_a_stop_left_half_changed(tmp_path):
+    """#135: a stop cut pygments' strengthen stage short twice, leaving the test writer's
+    unvalidated test_strengthen.py in the locked checks, so the resumed run failed integrity."""
+    from portwright.gates.integrity import hash_tree
+    from portwright.state import JsonStore
+
+    checks = tmp_path / "checks"
+    checks.mkdir()
+    (checks / "test_a.py").write_text("def test_a(): pass\n")
+    before = tmp_path / "build" / "checks-before" / "strengthen"
+    before.parent.mkdir(parents=True)
+    import shutil
+    shutil.copytree(checks, before)
+    logs = []
+    stub = SimpleNamespace(paths=SimpleNamespace(checks=checks, build=tmp_path / "build"), _log=logs.append,
+                           run_state=JsonStore(tmp_path / "run.json", {"checks_hash": hash_tree(checks)}))
+    (checks / "test_strengthen.py").write_text("def test_new(): pass\n")  # the stop came here
+    Porter._undo_interrupted_check_change(stub)
+    assert not (checks / "test_strengthen.py").exists()
+    assert hash_tree(checks) == stub.run_state.read()["checks_hash"]
+    assert logs and "strengthen" in logs[0]
+
+    # A snapshot that isn't the locked state is never put back.
+    (checks / "test_a.py").write_text("def test_a(): assert 1\n")
+    (before / "test_a.py").write_text("def test_a(): assert 2\n")
+    Porter._undo_interrupted_check_change(stub)
+    assert (checks / "test_a.py").read_text() == "def test_a(): assert 1\n"
