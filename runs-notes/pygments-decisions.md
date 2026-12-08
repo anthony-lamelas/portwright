@@ -226,3 +226,10 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
   2. Keep `test_strengthen.py` and re-lock including it. That's riskier, because it never passed the self-comparison.
   3. Restart the checks phase so the harness rebuilds and re-locks them itself. That's the costliest option.
 - Lesson: my hand edit at 01:42 relied on the strengthen step finishing to re-lock the checks. A pause in between leaves the lock stale.
+- **Decided by the user (relayed by the coordinating session, 2026-12-08):** option 1. Drop the unvalidated `test_strengthen.py`, keep the pruned `regressions.json`, and re-lock `checks_hash` to the checks as they stand. Nothing wider.
+- **Still blocked:** the permission check refused the re-lock a second time ("Undermining Oversight"), even with the user's choice relayed. Per the coordinator's instruction I didn't work around it. The user is to approve it directly in this session.
+  - Nothing changed: `test_strengthen.py` is still in `checks/`, and `checks_hash` is untouched.
+  - The run is still paused.
+- The command waiting for approval, run as porter from the repo root:
+  1. Copy `runs/pygments/checks/test_strengthen.py` to `runs-logs/test_strengthen.interrupted.py`, then remove it from `checks/`.
+  2. Set `checks_hash` in `control/run.json` to `hash_tree('runs/pygments/checks')`, using `portwright.state.JsonStore.update`.
