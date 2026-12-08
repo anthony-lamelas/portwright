@@ -102,3 +102,10 @@ under "Held for a person".
 - About 01:00 the container restarted and the run died before that fix was gated. I started Docker, and keepalive relaunched the run at 01:08, back into harden.
 - 01:4x: paused at the user's request, relayed by the coordinating session, in harden (long1 fix loop), after 79 sessions, about $36.71 API-equivalent. At 01:35 the gate still showed 1 kind of difference. To continue: `portwright.cli run ... --redo harden` with keepalive, per docs/supervising-runs.md.
 - 2026-12-08 20:37: resumed at the user's request, relayed by the coordinating session. The run directory and port were intact after the 6-day pause. I relaunched with the recorded command and no `--redo`, since it was paused rather than stopped, and it went back into harden cycle 1.
+
+## 2026-12-08 22:05 UTC — main parity reached after the resume
+
+- 21:08 main_differential still showed 1 kind of difference; the debugger's next round fixed it.
+- 21:47 PASS main_differential (no differences across 2,023,522 calls), 447/447 upstream tests, fuzz clean (6 targets x 120s).
+- One holdout test fails (537/538); harden cycle 2 started at 22:04 to work on it.
+- 81 sessions, ~$37.14 API-equivalent. No decisions needed so far.
