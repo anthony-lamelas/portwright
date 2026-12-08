@@ -205,6 +205,7 @@ git clone https://github.com/r1chardj0n3s/parse target/src/parse
 - **A killed run:** every container ends itself within about three minutes of the run's heartbeat stopping, even after SIGKILL (#70).
 - **Built-in shims:** `--strict-bindings`, `--canaries DIR` (hand-written planted bugs, relative to `--source`) and `--reference-note TEXT` (what "the original" is, for the report).
 - **Reusing earlier ports:** `--vendor NAME=DIR` copies a finished crate into `vendor/NAME` and freezes it. `--seed NAME=DIR` copies earlier code agents may start from, which isn't frozen and has to pass the gates.
+- **Re-gating and fixing a published port:** `--adopt ports/X` starts a new run from a published port, with its checks locked as published and its approvals and rulings kept, and goes on from the whole port's fix loop (#260). Add `--regate` to run every current gate on it first without any agent session; it writes `control/regate.json`, and the same command without `--regate` then fixes what failed.
 - **Harness tests:** `.venv/bin/python -m pytest tests` (about 20 minutes, no Claude usage). The tests use a small fixture library with a hand-written Rust port and scripted agents. A passing run deletes its build folders under `target/`; `PORTWRIGHT_KEEP_TEST_SCRATCH=1` keeps them.
 
 ## Limits, read before trusting a report

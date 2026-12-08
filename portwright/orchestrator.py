@@ -39,6 +39,14 @@ from portwright.state import JsonStore, RunPaths, append_capped, atomic_write
 PHASES = ["intake", "checks", "design", "port", "harden", "fix_review", "cleanup", "performance", "final_review", "report"]
 
 
+def report_section(text: str, title: str) -> list[str]:
+    """The bullet lines of one section of a CONFORMANCE.md, without their dashes."""
+    match = re.search(rf"^## {re.escape(title)}\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    if not match:
+        return []
+    return [line[2:].strip() for line in match.group(1).splitlines() if line.startswith("- ")]
+
+
 def _ranges(lines: list[int]) -> str:
     """``[1, 2, 3, 7]`` as ``1-3, 7``."""
     spans: list[list[int]] = []
@@ -131,6 +139,9 @@ class Config:
     # How many times a run may have the arbiter decide what it used to stop for: the
     # domain review, frozen files, crates, differences (#102). 0 stops for a person instead.
     arbitrations: int = 12
+    # A published port to start from (#260): its crates, locked checks, approved
+    # differences and rulings, instead of writing checks, planning and porting again.
+    adopt: str = ""
 
 
 DEFAULT_RULINGS = Path(__file__).with_name("default_rulings.md")
@@ -499,12 +510,106 @@ class Porter:
             shutil.copytree(source / config.canaries_path, written)
             self._confirm_canaries()
         if not self.paths.port.exists() or not (self.paths.port / ".git").exists():
-            write_scaffold(self.paths.port, config.lib, config.module, license_text, config.url, commit,
-                           strict=config.strict_pyo3)
-            self._vendor_crates()
-            init_repo(self.paths.port)
+            if config.adopt:
+                self._adopt_published(Path(config.adopt))
+            else:
+                write_scaffold(self.paths.port, config.lib, config.module, license_text, config.url, commit,
+                               strict=config.strict_pyo3)
+                self._vendor_crates()
+                init_repo(self.paths.port)
         self.run_state.update(lambda d: d.update(commit=commit, holdout_count=len(holdouts)))
         self._log(f"  {len(api)} public APIs, {len(holdouts)} tests held back, commit {commit[:9]}")
+
+    def _adopt_published(self, folder: Path) -> None:
+        """Start from a published port (#260): its crates and fuzz targets become the port,
+        its checks are locked as they were published, and its approved differences, rulings
+        and accepted domain gaps carry over. Checks, design and port are marked done, so the
+        run goes on with the whole port's fix loop and every later phase, as a run that
+        had just finished porting would. Vendored crates and fuzz targets stay frozen."""
+        if not (folder / "checks").is_dir() or not (folder / "Cargo.toml").is_file():
+            raise RunStopped(f"--adopt {folder} isn't a published port: it needs Cargo.toml and checks/")
+        port = self.paths.port
+        if port.exists():
+            shutil.rmtree(port)
+        shutil.copytree(folder, port, ignore=shutil.ignore_patterns(
+            "checks", "target", ".git", "CONFORMANCE.md", "__pycache__", "corpus", "artifacts", "coverage"))
+        if self.paths.checks.exists():
+            shutil.rmtree(self.paths.checks)
+        shutil.copytree(folder / "checks", self.paths.checks, ignore=shutil.ignore_patterns("__pycache__"))
+        init_repo(port)
+        report = (folder / "CONFORMANCE.md").read_text(encoding="utf-8") if (folder / "CONFORMANCE.md").is_file() else ""
+        approved = [re.sub(r" \(approved by the arbiter\)$", "", line)
+                    for line in report_section(report, "Approved differences") if line != "None."]
+        rulings = report_section(report, "Rulings by a person")
+        if rulings:
+            with (self.paths.control / "human_decisions.md").open("a", encoding="utf-8") as handle:
+                handle.write("".join(f"- {line}\n" for line in rulings))
+        gaps = []
+        for line in report_section(report, "Domain gaps a person accepted") + report_section(report, "Domain gaps accepted"):
+            found = re.match(r"`(.*?)` with `(.*)`: (.*)$", line)
+            if found:
+                gaps.append({"api": found.group(1), "input": found.group(2), "reaches": found.group(3)})
+        if gaps:
+            atomic_write(self.paths.control / "domain_review.json", json.dumps(gaps, indent=1))
+        frozen = {f"vendor/{key}": value for key, value in hash_tree(port / "vendor").items()} if (port / "vendor").is_dir() else {}
+        if (port / "fuzz").is_dir():
+            frozen.update({f"fuzz/{key}": value for key, value in hash_tree(port / "fuzz").items()
+                           if key.split("/")[0] in ("fuzz_targets", "Cargo.toml")})
+
+        def adopt(data):
+            data["approved_differences"] = sorted(set(data["approved_differences"]) | set(approved))
+            data["shared"].update(frozen)
+            data["adopted_from"] = str(folder)
+            if gaps:
+                data["domain_review_accepted"] = True
+            data["phases_done"] = [*data["phases_done"], *(p for p in ("checks", "design") if p not in data["phases_done"])]
+        self.run_state.update(adopt)
+        self._lock_checks()
+        self._adopt_package_root()
+        self._log(f"  adopted the published port in {folder}: {len(approved)} approved differences, "
+                  f"{len(rulings)} rulings, {len(gaps)} accepted domain gaps, {len(frozen)} frozen files")
+
+    def regate(self) -> list[GateResult]:
+        """Run every gate on the port as it stands, without any agent session (#260).
+
+        The checks' own gates, the whole port's gates, the plain replay, held-back tests,
+        dependents, other Pythons, fuzzing and mutation, as a finished run would meet
+        them. Results go to control/regate.json; the run's phases are left as they were,
+        so running the same command without --regate goes on to fix what failed."""
+        self._adopt_package_root()
+        if "intake" not in self.run_state.read()["phases_done"]:
+            self._phase_intake()
+            self.run_state.update(lambda d: d["phases_done"].append("intake"))
+        config = self.config
+        results: list[GateResult] = []
+        if any(self.paths.checks.iterdir()):
+            self._judge_checks()
+            gates = self.run_state.read()["gates"]
+            results += [GateResult(name, gates[name]["passed"], gates[name]["summary"], gates[name].get("details", {}))
+                        for name in ("self_comparison", "coverage", "canaries") if name in gates]
+        verdict = self._verify_main()
+        results += [GateResult(f"main_{gate.name}", gate.passed, gate.summary, gate.details) for gate in verdict.gates]
+        if verdict.site:
+            results.append(self._record(plain_replay_gate(verdict.site, config.module, verdict.samples)))
+        results.append(self._record(self._holdout_gate(), "holdout_tests"))
+        if config.dependents:
+            results.append(self._record(self._drop_in_gate()))
+        for version in config.also_python:
+            results.append(self._record(self._other_python_gate(version)))
+        results.append(self._fuzz())
+        try:
+            results.append(self._record(mutation_gate(
+                self.paths.port, self.paths.checks, self.reference, f"crates/{self.py_crate}", self.paths.build / "mutation",
+                sample=config.mutation_sample, minimum=config.mutation_minimum, seed=config.seed + 1000,
+                target_dir=self._target("mutation"), approved=self.run_state.read()["approved_differences"])))
+        finally:
+            resources.remove_tree(self.paths.build / "mutation")
+            self._drop_target("mutation")
+        atomic_write(self.paths.control / "regate.json", json.dumps([
+            {"name": gate.name, "passed": gate.passed, "summary": gate.summary,
+             "divergences": sorted(gate.details.get("divergences", {}))[:80] if isinstance(gate.details, dict) else []}
+            for gate in results], indent=1))
+        return results
 
     def _original_surface(self) -> dict:
         """The original's public names and kinds, as every comparison will require them."""

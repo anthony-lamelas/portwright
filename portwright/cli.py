@@ -39,6 +39,10 @@ def _load_or_create_config(options) -> Config:
         # would change frozen files under work that already merged, so say so rather
         # than silently running without them.
         wanted = {name: str(Path(path).resolve()) for name, path in (item.split("=", 1) for item in options.vendor or [])}
+        adopt = getattr(options, "adopt", None)
+        if adopt and str(Path(adopt).resolve()) != config.adopt:
+            sys.exit(f"This run was started {'from ' + config.adopt if config.adopt else 'without --adopt'}; "
+                     "a published port can only be adopted when a run starts. Use a new --run-dir.")
         if wanted and wanted != config.vendor:
             sys.exit(
                 f"This run was started with --vendor {config.vendor or 'nothing'}; vendored crates can only be "
@@ -60,6 +64,7 @@ def _load_or_create_config(options) -> Config:
             also_python=list(getattr(options, "also_python", None) or []),
             strict_pyo3=bool(options.strict_bindings),
             seed_crates={name: str(Path(path).resolve()) for name, path in (item.split("=", 1) for item in options.seed or [])},
+            adopt=str(Path(options.adopt).resolve()) if getattr(options, "adopt", None) else "",
         )
         config.vendor = {name: str(Path(path).resolve()) for name, path in config.vendor.items()}
     if options.max_agents:
@@ -143,6 +148,20 @@ def _command_run(options) -> int:
     deadline = time.time() + options.max_wait_hours * 3600
     if options.redo:
         Porter(config, backend).redo_from(options.redo)
+    if getattr(options, "regate", False):
+        try:
+            results = Porter(config, backend).regate()
+        except resources.LowDiskSpace as low:
+            print(f"Paused: {low}")
+            return 4
+        finally:
+            backend.stop_leftovers(sessions)
+            heartbeat.stop()
+            proxy.stop()
+        failed = [gate for gate in results if not gate.passed]
+        print(f"Re-gated: {len(results) - len(failed)} of {len(results)} gates pass. "
+              f"Details: {Path(config.run_dir) / 'control' / 'regate.json'}")
+        return 0 if not failed else 5
     try:
         while True:
             try:
@@ -314,6 +333,12 @@ def main(argv=None) -> int:
                      help="a finished crate the port may use, copied in and frozen (repeatable)")
     run.add_argument("--seed", action="append", metavar="NAME=DIR",
                      help="earlier code agents may start from, copied to seed/NAME, not frozen (repeatable)")
+    run.add_argument("--adopt", metavar="PORT_DIR",
+                     help="start a new run from a published port (its crates, locked checks, approvals and rulings) "
+                          "instead of writing checks and porting again; the run goes on from the whole port's fix loop")
+    run.add_argument("--regate", action="store_true",
+                     help="run every gate on the port as it stands, with no agent session, write control/regate.json "
+                          "and exit (5 if any gate fails); the run's phases are left as they were")
     run.add_argument("--strict-bindings", action="store_true",
                      help="for ports of Python's built-ins: the PyO3 layer can't call into Python")
     run.add_argument("--domain-review", action="store_true",
