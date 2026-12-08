@@ -1,0 +1,65 @@
+# pyparsing run: decisions
+
+Upstream: [pyparsing](https://github.com/pyparsing/pyparsing) 3.3.3, the latest release (3.3.4rc1 is a pre-release), commit `d90d38b283efaece7ac7cace7050ba55cb82abe5` (MIT). Run on branch `claude/port-pyparsing`.
+
+## Scope (decided 2026-12-08, before the run)
+
+**Nearly a full port.** Intake's manifest of the full 3.3.3 package lists **369 public APIs**, mostly in `core.py` (`ParserElement` and its ~60 subclasses, 46 methods on `ParserElement` alone), plus `ParseResults`, the exceptions, the helpers, `pyparsing_common`, `pyparsing_unicode`, `pyparsing_test`, and the small `util` and `actions` modules. The upstream suite has **2,028 passing tests** on the original (the failures are the railroad-diagram tests, which need packages that aren't installed). That is larger than earlier ports, but far smaller than Pygments' 1,254 APIs, and the library is one self-contained parsing engine: the subset the task suggested (ParserElement and its subclasses, ParseResults, the helpers and `pyparsing_common`) pulls in the exceptions, `unicode`, `util` and `actions` anyway, and `pyparsing.testing` is what the upstream test classes inherit from. So only two parts are left out:
+
+- **`pyparsing.diagram`** (16 APIs): railroad diagrams, which need the optional `railroad-diagrams` and `jinja2` packages (the `[diagrams]` extra). `ParserElement.create_diagram` stays in the manifest: without the extra, the original raises `Exception("must ``pip install pyparsing[diagrams]`` to generate parser railroad diagrams")`, and the port must do the same.
+- **`pyparsing.tools`** (2 APIs): `cvt_pyparsing_pep8_names`, a stand-alone script that rewrites Python source from camelCase to PEP 8 names. It isn't library API.
+
+That gives **351 public APIs**.
+
+**How the harness expresses it: the reference is the subset, as for Pygments, so the harness needed no change for scope.** `tools/subset/pyparsing.py` turns the 3.3.3 clone into a local commit on branch `portwright-subset` (commit `460c512159245f52d7616a557d882eb187785924`, reproducible: the script fixes the commit date). It only:
+
+- deletes `pyparsing/diagram/` and `pyparsing/tools/`;
+- deletes their tests: `tests/test_diagram.py` (with its two expected-HTML files) and `tests/test_pep8_converter.py`;
+- moves `examples/` unchanged to `tests/examples/`. The tests import examples (`from examples.jsonParser import jsonObject` in `test_unit.py`, and `test_examples.py` runs 19 of them), and the upstream-tests gate copies only the tests folder, so without the move `test_unit.py` wouldn't collect at all.
+
+Every remaining line is upstream's text; no test is edited. `test_examples.py::test_range_check` calls `create_diagram` and fails on the original without the extra, so the gate leaves it out on its own. `testParseConfigFile` opens `examples/Setup.ini` relative to the working directory, which isn't where the gate runs; it fails on the original too and is left out the same way.
+
+Rejected:
+- The narrower subset in the task (core, results, helpers, `pyparsing_common` only): the left-out modules are needed by the kept ones (exceptions, unicode sets, `util`), or by every upstream test class (`pyparsing.testing`), so dropping them would cut the tests, not the work.
+- A harness API filter: the Pygments run showed every gate would need its own filter (manifest, public names, tests, coverage, planted bugs), and deleting the two packages makes them all consistent at no cost.
+
+**Vendored crates:** `pc_re` (CPython's `re`), because `Regex`, `Word`, `QuotedString`, `Char` and others compile Python regular expressions, many of them the caller's; and `pc_unicode` (CPython's `str.isalpha`, `isdigit`, `isspace`, `isidentifier`, ...), because `pyparsing_unicode`'s character sets are built by filtering code point ranges with them.
+
+## Harness: merged the Pygments branch first
+
+`main` lacks the harness fixes made during the Pygments run (#108–#113, #125–#128, #130–#134 on `claude/port-pygments`). Most concern ports split across several modules, where a partial merge gate trips over modules that are still stubs (#109, #110, #112, #113), plus `reopen` (#111), comparison-worker fixes (#125, #126, #128, #133, #134) and address masking (#130). pyparsing's `core`/`results`/`exceptions`/`helpers`/`common` split will hit the same cases, so I merged `origin/claude/port-pygments` into this branch before starting (commit 94188df; the only conflict was rows in `docs/harness-issues.md`, all kept). Rejected: starting from `main` alone and rediscovering those bugs at the cost of agent sessions. The merge also brings that branch's `run-backup/` tarball (31 MB), which is already in its history.
+
+## Dependents (the drop_in gate)
+
+`tools/dependents/pyparsing.json` lists:
+
+- **pyhocon 0.3.63** (commit `b11bd655`): a HOCON configuration parser whose whole grammar is pyparsing (`Forward`, `Keyword`, `QuotedString`, `Regex`, parse actions, `ParseResults`, exception types). Its whole suite: 308 passed, 1 skipped on the original.
+- **packaging 21.3** (commit `b10b90a7`): the last major line that parsed PEP 508 requirements and markers with pyparsing. `tests/test_markers.py` and `tests/test_requirements.py`: 2,247 passed, 1 failed on the original (`test_invalid_file_urls`, which predates the port, so it's listed but never flagged). It pins `pytest==7.4.4`, because pytest 8 and later need `packaging>=22`, which would conflict with the packaging under test.
+
+Both run in seconds and need no services. Rejected: pydot, whose tests mostly render graphs with Graphviz's `dot`, which isn't installed here, so they would fail on both sides and say nothing about the port.
+
+## Run command
+
+```sh
+nohup setsid bash -c "runs/pyparsing-run.sh; echo EXIT \$?" >> runs-logs/pyparsing-run.log 2>&1 < /dev/null & disown
+```
+
+`runs/pyparsing-run.sh` (not committed; `runs/` is ignored):
+
+```sh
+exec as-porter env -u ANTHROPIC_API_KEY .venv/bin/python -m portwright.cli run "$@" --run-dir runs/pyparsing \
+  --lib pyparsing --module pyparsing --source target/src/pyparsing --package pyparsing --tests tests \
+  --url https://github.com/pyparsing/pyparsing --auth subscription --wait \
+  --also-python 3.13 --domain-review --dependents pyparsing --max-agents 2 \
+  --vendor pc_re=pycompat/ports/pc_re/crates/pc-re-port-core \
+  --vendor pc_unicode=pycompat/ports/pc_unicode/crates/pc-unicode-port-core \
+  --reference-note "pyparsing 3.3.3 (d90d38b2) trimmed by tools/subset/pyparsing.py: ..."
+```
+
+## Decided by the agent
+
+(Each entry: the command run, the reason, and the alternative rejected.)
+
+- **Toolchain base images from mirror.gcr.io.** Docker Hub returned 429 for the base-image lookup. Command: `docker pull mirror.gcr.io/library/python:<tag>` for 3.11.18, 3.12.14 and 3.13.18-bookworm, each tagged as `python:<tag>`, then the README's build with `--pull=false`. The mirror is Google's copy of the same official images. Rejected: waiting out Docker Hub's limit, which the parallel sessions keep hitting.
+- **`--max-agents 2`.** The planner can port independent modules in parallel (exceptions, results, unicode, util, then core's element families and the helpers), so this roughly halves wall time for about the same usage. Rejected: one agent at a time (slower), and more than two (heavier bursts on usage limits shared with six other sessions).
+- **Merged `claude/port-pygments` before starting** (see above).
