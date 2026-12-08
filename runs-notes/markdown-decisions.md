@@ -127,3 +127,7 @@ The coordinating session relayed the user's request to pause all runs. I stopped
 The pause marked the run paused and sent SIGTERM, but the run didn't stop: it waited for both running tasks' sessions and gates (harness issue #132). With the pause marker already recorded, I sent a second SIGTERM to the run process. It stopped within seconds and no containers were left. The workers' last-moment "rejected: gate" lines came from the shutdown. They never reached the board: ext_tables_lists and inline are still claimed with 0 attempts, and their claims will expire on resume. Fixed #132 in `portwright/scheduler.py`, with a test.
 
 To resume, start the run with the command in `/home/user/run-markdown.sh` (the flags in §11) and start keepalive.
+
+### 14. Resumed at the user's request (2026-12-08 20:37 UTC)
+
+The coordinating session relayed the user's request to continue. The container had restarted, but `runs/markdown` and its port repository were intact (the repository's latest commit was the html_parser merge) and main had no new commits. I started Docker and relaunched with the recorded command, without `--redo`. The run picked up in the port phase with ext_tables_lists and inline (sessions 31 and 32), and keepalive is running again. The worker-guard fix for `importlib.metadata` (#130) was already merged before the pause. Still held for the user: the `util.get_installed_extensions` fallback (§10).
