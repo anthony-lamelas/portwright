@@ -233,3 +233,8 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
 - The command waiting for approval, run as porter from the repo root:
   1. Copy `runs/pygments/checks/test_strengthen.py` to `runs-logs/test_strengthen.interrupted.py`, then remove it from `checks/`.
   2. Set `checks_hash` in `control/run.json` to `hash_tree('runs/pygments/checks')`, using `portwright.state.JsonStore.update`.
+- **Done, approved by the user directly in this session (2026-12-08 about 20:45 UTC):**
+  - `test_strengthen.py` was moved to `runs-logs/test_strengthen.interrupted.py`.
+  - `checks_hash` was re-locked to the current checks (26 files). They match `build/checks-before/strengthen` exactly.
+  - Docker had stopped during the wait (a container restart), so the first relaunch exited with "toolchain image isn't built". I restarted Docker; the image was still there.
+  - Resumed at 20:47, at harden cycle 1, with harness fixes #125–#134 loaded. Keepalive and the 2-hour fallback were restarted.
