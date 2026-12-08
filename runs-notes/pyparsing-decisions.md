@@ -63,3 +63,8 @@ exec as-porter env -u ANTHROPIC_API_KEY .venv/bin/python -m portwright.cli run "
 - **Toolchain base images from mirror.gcr.io.** Docker Hub returned 429 for the base-image lookup. Command: `docker pull mirror.gcr.io/library/python:<tag>` for 3.11.18, 3.12.14 and 3.13.18-bookworm, each tagged as `python:<tag>`, then the README's build with `--pull=false`. The mirror is Google's copy of the same official images. Rejected: waiting out Docker Hub's limit, which the parallel sessions keep hitting.
 - **`--max-agents 2`.** The planner can port independent modules in parallel (exceptions, results, unicode, util, then core's element families and the helpers), so this roughly halves wall time for about the same usage. Rejected: one agent at a time (slower), and more than two (heavier bursts on usage limits shared with six other sessions).
 - **Merged `claude/port-pygments` before starting** (see above).
+
+### Domain review (21:10)
+- The harness arbiter accepted all 19 domain gaps with 13 rulings. No `decide` or `approve --domain` was needed from me.
+- Several rulings tell the port to call CPython modules through pyo3: `re`, `warnings`, `inspect`/frames, `uuid`, `datetime.strptime` and `pprint`. The integrity gate allows only datetime, decimal, builtins and fractions without approval. If that gate stops on the others, `approve --python-import` is the user's decision. I will hold it and message @parent; I will not approve it myself.
+- `self_comparison` failed (`_NestedExpr.parse_file` rarely returns normally). The harness is continuing; I am watching it.
