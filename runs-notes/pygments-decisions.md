@@ -211,3 +211,18 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
   - Nothing else in the checks was touched.
   - Rejected alternative: restart the run to load #132. That reruns hardening from cycle 1, about 6 hours including two mutation runs.
   - Rejected alternative: leave it. Cycle 3's mutation could then fail just under 60% with no strengthening possible.
+
+### Resume blocked: checks no longer match their lock (2026-12-08 about 20:40 UTC)
+
+- I resumed the run as the user asked, relayed by the coordinating session. `runs/pygments`, its port repository (fsck clean, head 2a1b55d) and the toolchain image survived the 6-day pause. Docker started on the second try.
+- The first gate failed integrity: `checks changed: regressions.json, test_strengthen.py`.
+  - `regressions.json` changed because of my own pruning of the 63 probe-label cases at 01:42 on Dec 2.
+  - `test_strengthen.py` was written by strengthen session 99, which the pause interrupted. So the harness never validated it, discarded it or re-locked the checks.
+  - Compared with `build/checks-before/strengthen`, the only difference is `test_strengthen.py`.
+- I paused again (no containers left), so debugger round fix-long1-1 doesn't chase a non-bug.
+- The permission check denied my next step, which I didn't retry or work around: remove the unvalidated `test_strengthen.py` and re-lock `checks_hash` to the checks as they stand.
+- **Held for the user. Options:**
+  1. Authorize the re-lock. Drop `test_strengthen.py` (unvalidated), keep the pruned `regressions.json`, and update `checks_hash`. That's what the interrupted step would have done had the self-comparison passed. Recommended.
+  2. Keep `test_strengthen.py` and re-lock including it. That's riskier, because it never passed the self-comparison.
+  3. Restart the checks phase so the harness rebuilds and re-locks them itself. That's the costliest option.
+- Lesson: my hand edit at 01:42 relied on the strengthen step finishing to re-lock the checks. A pause in between leaves the lock stale.
