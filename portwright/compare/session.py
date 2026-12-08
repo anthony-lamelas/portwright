@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import select
 import subprocess
 import sys
@@ -164,9 +165,12 @@ class Worker:
         line, self._buffer = self._buffer.split(b"\n", 1)
         return line
 
-    def request(self, message: dict) -> dict:
+    def ensure_started(self) -> None:
         if self.process is None or self.process.poll() is not None:
             self.start()
+
+    def request(self, message: dict) -> dict:
+        self.ensure_started()
         try:
             self.process.stdin.write(json.dumps(message).encode() + b"\n")
             self.process.stdin.flush()
@@ -174,7 +178,10 @@ class Worker:
             return self._dead()
         line = self._read_line(self.timeout)
         if line is not None:
-            return json.loads(line)
+            answer = json.loads(line)
+            if answer.get("kind") == "crashed":
+                self._kill()  # a worker host's report: the worker is gone (#133)
+            return answer
         # A closed pipe means the process died, even if the OS hasn't marked it as
         # exited yet. Checking the process state here would misreport crashes as hangs.
         if self._closed:
@@ -204,6 +211,13 @@ class Worker:
                 self.process.kill()
                 self.process.wait()
         self.process = None
+
+
+def _without_inputs(outcome):
+    """An outcome without the inputs as built, which are judged apart (#112)."""
+    if isinstance(outcome, dict) and "inputs" in outcome:
+        return {key: value for key, value in outcome.items() if key != "inputs"}
+    return outcome
 
 
 def strip_handles(value):
@@ -345,12 +359,50 @@ class Pair:
         return self._session._call(f"{self._api}.{name}", {"op": "get", "path": name}, (self._reference, self._candidate), (), {})
 
 
+_MISSING_PATTERNS = (
+    # (pattern, whether it names an attribute after the module)
+    (re.compile(r"cannot import name '([^']+)' from '([\w.]+)'"), True),
+    (re.compile(r"module '([\w.]+)' has no attribute '([^']+)'"), True),
+    (re.compile(r"No module named '([\w.]+)'"), False),
+)
+
+
+def missing_modules(outcome, package: str) -> set[str]:
+    """Names in the library an outcome reports missing, as dotted paths (#110).
+
+    ``pygments.lexer.RegexLexer`` for a missing name, ``pygments.lexers`` for a missing
+    module. Names, not just modules: one module can hold several tasks' APIs, as
+    pygments.lexer holds lexer_base's Lexer and lexer_regex's RegexLexer. Found in the
+    exception text anywhere in the outcome: the call's own error, an error the checks
+    caught and returned as a value, or an input that couldn't be built.
+    """
+    text = json.dumps(outcome, default=str)
+    found = set()
+    for pattern, with_name in _MISSING_PATTERNS:
+        for match in pattern.findall(text):
+            if with_name:
+                first, second = match
+                # "cannot import name N from M" vs "module M has no attribute N"
+                module, name = (second, first) if pattern.pattern.startswith("cannot") else (first, second)
+                path = f"{module}.{name}"
+            else:
+                module = path = match
+            if module == package or module.startswith(package + "."):
+                found.add(path)
+    return found
+
+
+# Labels the comparison gives its own probes of a matched call's class and result.
+PROBE_SUFFIXES = (" [subclass]", " [round trip]")
+
+
 class Session:
     """Compares two versions call by call, and counts what each API really did."""
 
     def __init__(self, reference: Side, candidate: Side, timeout: float = DEFAULT_TIMEOUT, approved=()):
         self.reference = Worker(reference, timeout)
         self.candidate = Worker(candidate, timeout)
+        self.module = candidate.module.split(".")[0]
         self.stats: dict[str, dict] = {}
         self.divergences: dict[str, dict] = {}
         # Differences a person approved are still recorded, but don't stop the check.
@@ -370,6 +422,10 @@ class Session:
     def close(self) -> None:
         self.reference.close()
         self.candidate.close()
+
+    def restart(self) -> None:
+        """Stop both workers; each starts again, fresh, at its next request."""
+        self.close()
 
     def same(self, target: str, /, *args, **kwargs):
         """Call ``target`` on both sides and raise Divergence if they differ."""
@@ -401,10 +457,22 @@ class Session:
         return message
 
     def _call(self, api, base, handles, args, kwargs, *, probe=False):
+        # A worker stopped on purpose (#134) starts now, so its new generation counts as
+        # this call's: otherwise the call's own answer was dropped as from a dead worker.
+        self.reference.ensure_started()
+        self.candidate.ensure_started()
         reference_generation = self.reference.generation
         candidate_generation = self.candidate.generation
         left = self.reference.request(self._build(base, handles, 0, args, kwargs))
         right = self.candidate.request(self._build(base, handles, 1, args, kwargs))
+        # A worker that crashed or timed out starts afresh, so stop the other one too:
+        # with one side's history lost, later calls that read state the library keeps
+        # (pygments' Token.subtypes) differed for no fault of the port (#134).
+        dead = ("crashed", "timeout")
+        if left.get("kind") in dead and right.get("kind") not in dead:
+            self.candidate.close()
+        elif right.get("kind") in dead and left.get("kind") not in dead:
+            self.reference.close()
         if not probe:
             # Probes stay out of the stats: an original that can't be pickled would
             # otherwise count as an API that rarely returns.
@@ -418,12 +486,12 @@ class Session:
             self.stats[api]["not_compared"] = self.stats[api].get("not_compared", 0) + 1  # reported in gate summaries
             difference = None
         else:
-            difference = find_difference(strip_handles(left), strip_handles(right))
+            difference = find_difference(strip_handles(_without_inputs(left)), strip_handles(_without_inputs(right)))
         if right.get("kind") == "refused":
             # The port ran code no port may run. Never approvable, whatever the original did.
             difference = (f"refused: {'; '.join(right.get('refused', []))[:300]}", "", "refused")
         if difference:
-            self._record_divergence(api, args, kwargs, left, right, difference)
+            self._record_divergence(api, args, kwargs, left, right, difference, probe=probe)
         elif base.get("op") == "call" and left.get("kind") == right.get("kind") == "returned":
             self._probe(api, base, handles, args, kwargs, left, right)
         if not difference and not probe and base.get("op") == "call" and handles == (None, None) \
@@ -435,6 +503,12 @@ class Session:
             return None
         value = left.get("value")
         if isinstance(value, dict) and value.get("t") in ("object", "callable"):
+            theirs = right.get("value")
+            if right.get("kind") != "returned" or not isinstance(theirs, dict) or "handle" not in theirs:
+                # The difference is already recorded. Reading a handle the port's answer
+                # doesn't have (it raised, was refused, returned a plain value) raised
+                # KeyError, which ended the check and hid its later calls (#128).
+                return None
             name = value.get("class") or api
             return Pair(self, name, value["handle"], right["value"]["handle"])
         return value
@@ -514,7 +588,7 @@ class Session:
         elif kind in ("timeout", "crashed"):
             counts[kind] += 1
 
-    def _record_divergence(self, api, args, kwargs, left, right, difference) -> None:
+    def _record_divergence(self, api, args, kwargs, left, right, difference, probe=False) -> None:
         where, reference_value, candidate_value = difference
         shown_args = ", ".join([*map(ascii, args), *(f"{k}={v!a}" for k, v in kwargs.items())])
         # Calls with Python expressions get their own signature, so approving one
@@ -525,26 +599,50 @@ class Session:
         entry = self.divergences.setdefault(signature, {"count": 0})
         entry["broad"] = broad
         entry["count"] += 1
+        missing = missing_modules(right, self.module)
+        if missing:
+            # The port lacked a name in one of its own modules. While work is partial
+            # that is another task's (#110); evaluation.differential_for decides.
+            entry["missing_count"] = entry.get("missing_count", 0) + 1
+            entry["missing_from"] = sorted(set(entry.get("missing_from", [])) | missing)
+        if "inputs" in left and strip_handles(left.get("inputs")) != strip_handles(right.get("inputs")):
+            # The call got different inputs on each side, built by Python expressions
+            # that use the library, so it says nothing about the API itself (#112).
+            entry["inputs_differ_count"] = entry.get("inputs_differ_count", 0) + 1
         message = (
             f"{api}({shown_args}) differs at {where}\n"
             f"  reference: {_short(reference_value)}\n"
             f"  candidate: {_short(candidate_value)}"
         )
+        for side, outcome in (("reference", left), ("candidate", right)):
+            if outcome.get("kind") == "crashed" and outcome.get("detail"):
+                message += f"\n  {side}'s last output before crashing:\n{outcome['detail'][-1500:]}"
         entry["example"] = message  # Hypothesis tries the simplest failing input last
-        try:
-            entry["input"] = {
-                "target": api,
-                "args": [wire.encode(item) for item in args],
-                "kwargs": {key: wire.encode(item) for key, item in kwargs.items()},
-            }
-        except TypeError:
-            entry.pop("input", None)  # calls on stored objects can't be replayed alone
+        if probe:
+            # "Filter [round trip]" names no API, so it can't be replayed alone. Saved as a
+            # regression, its replay failed in the original too, and the self-comparison
+            # rejected every later strengthening for APIs that rarely return (#132).
+            entry.pop("input", None)
+        else:
+            try:
+                entry["input"] = {
+                    "target": api,
+                    "args": [wire.encode(item) for item in args],
+                    "kwargs": {key: wire.encode(item) for key, item in kwargs.items()},
+                }
+            except TypeError:
+                entry.pop("input", None)  # calls on stored objects can't be replayed alone
         if (signature in self.approved or broad in self.approved) and not where.startswith("refused"):
             return
         raise Divergence(message)
 
 
 _current: Session | None = None
+
+
+def is_probe_target(target: str) -> bool:
+    """Whether ``target`` labels a probe ("Filter [round trip]") rather than naming an API."""
+    return target.endswith(PROBE_SUFFIXES)
 
 
 def set_current(session: Session | None) -> None:

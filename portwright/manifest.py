@@ -86,6 +86,47 @@ def extract_api(package_dir: str | Path) -> list[str]:
     return sorted(found)
 
 
+def _only_raises(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """Whether a function's body, past its docstring, is a single raise, as abstract methods are."""
+    body = node.body
+    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str):
+        body = body[1:]
+    return len(body) == 1 and isinstance(body[0], ast.Raise)
+
+
+def raise_only_api(package_dir: str | Path) -> list[str]:
+    """API names, as ``extract_api`` gives them, whose original body only raises.
+
+    Pygments' ``Filter.filter``, ``Lexer.get_tokens_unprocessed`` and ``Future.get``
+    are ``raise NotImplementedError``: no check can make them return normally (#108).
+    """
+    package_dir = Path(package_dir)
+    at_root = _root_names(package_dir)
+    found: set[str] = set()
+    for path in sorted(package_dir.rglob("*.py")):
+        relative = path.relative_to(package_dir)
+        if any(part.startswith("_") and part != "__init__.py" for part in relative.parts):
+            continue
+        parts = list(relative.with_suffix("").parts)
+        if parts[-1] == "__init__":
+            parts.pop()
+        prefix = ".".join(parts)
+
+        def place(name: str, prefix: str = prefix) -> str:
+            return name if not prefix or name.split(".")[0] in at_root else f"{prefix}.{name}"
+
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            functions = []
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                functions.append((node.name, node))
+            elif isinstance(node, ast.ClassDef):
+                functions += [(f"{node.name}.{item.name}", item) for item in node.body
+                              if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            found.update(place(name) for name, function in functions if _only_raises(function))
+    found |= _renamed_at_root(package_dir, found)
+    return sorted(found & set(extract_api(package_dir)))
+
+
 def _renamed_at_root(package_dir: Path, found: set[str]) -> set[str]:
     """Public names the root re-exports under another name, as callers reach them.
 

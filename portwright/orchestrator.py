@@ -14,7 +14,7 @@ from pathlib import Path
 
 from portwright import arbiter, resources
 from portwright.agents import AgentResult, AgentSession, Backend, LimitReached
-from portwright.evaluation import Project, Verification, add_regressions, differential_for, verify
+from portwright.evaluation import Project, Verification, add_regressions, differential_for, signature_api, verify
 from portwright.gates import GateResult
 from portwright.gates.bench import load_benchmarks, performance_gate, run_benchmarks, run_native_benchmarks, speedups
 from portwright.gates.canaries import canary_gate, confirm_written_canaries, load_written_canaries
@@ -28,7 +28,7 @@ from portwright.gates.plain_replay import plain_replay_gate
 from portwright.gates.rust_quality import count_rust_lines, count_rust_lines_file
 from portwright.gates.upstream_tests import absolutize_package_imports, strip_holdouts, upstream_gate
 from portwright.intake import write_build_time_files
-from portwright.manifest import extract_api
+from portwright.manifest import extract_api, raise_only_api
 from portwright.report import write_report
 from portwright.scaffold import PACKAGE_ROOT_DIR, crate_names, init_repo, package_root, package_root_path, write_scaffold
 from portwright.scheduler import (
@@ -279,6 +279,12 @@ class Porter:
     def api(self) -> list[str]:
         return json.loads((self.paths.public / "manifest.json").read_text())["api"]
 
+    @property
+    def raise_only(self) -> list[str]:
+        """APIs whose original body only raises, which checks can't make return (#108)."""
+        package = self.paths.upstream_src / Path(self.config.package_path).name
+        return raise_only_api(package if package.is_dir() else self.paths.upstream_src)
+
     def project(self) -> Project:
         state = self.run_state.read()
         locked = {}
@@ -326,6 +332,7 @@ class Porter:
             "core_crate": self.core_crate, "py_crate": self.py_crate,
             "reference": {"path": "/work/upstream/src", "module": self.config.module},
             "api": self.api if (self.paths.public / "manifest.json").exists() else [],
+            "raise_only": self.raise_only if self.paths.upstream_src.exists() else [],
             "apis": apis, "coverage_minimum": self.config.coverage_minimum,
             "approved_differences": state["approved_differences"],
             "approved_crates": state["approved_crates"], "approved_imports": state.get("approved_imports", []),
@@ -749,7 +756,8 @@ class Porter:
     def _judge_checks(self) -> tuple[bool, str]:
         config = self.config
         self_check = self._record(
-            self_comparison_gate(self.paths.checks, self.reference, api=self.api, seed=config.seed, max_examples=config.examples)
+            self_comparison_gate(self.paths.checks, self.reference, api=self.api, seed=config.seed, max_examples=config.examples,
+                                 raise_only=self.raise_only)
         )
         coverage = self._record(
             coverage_gate(self.paths.checks, self.reference, minimum=config.coverage_minimum, seed=config.seed, max_examples=config.examples)
@@ -1074,7 +1082,7 @@ class Porter:
                 if item.name == "differential" and not item.passed:
                     add_regressions_later = item.details.get("divergences", {})
                     self._pending_regressions(add_regressions_later)
-            if not verdict.passed:
+            if not verdict.passed and not self._only_preexisting(task_id, verdict, [*done_apis, *apis], apis, seed):
                 return False, verdict.for_agent()
             return self._task_coverage(task_id, path)
         merged = self.workspaces.merge(task_id, workspace, gate)
@@ -1083,6 +1091,58 @@ class Porter:
             self.workspaces.discard(task_id)
             self._drop_target(task_id)
         return merged
+
+    def _only_preexisting(self, task_id: str, verdict: Verification, gated_apis, own_apis, seed: int) -> bool:
+        """Whether a failed merge gate failed only on differences main already has (#113).
+
+        A merge gate re-checks every merged API on fresh inputs. Code merged under partial
+        gates (#110, #112) still had bugs, so each new task met them, one per attempt, and
+        its debuggers fixed other tasks' code a cause at a time while the run stalled.
+        Differences in the task's own APIs always block. The rest block only when the
+        current main build, gated the same way (same seed, same APIs, so the same checks
+        and inputs), doesn't show them; those that it shows are left for the fix rounds,
+        as pending regressions.
+        """
+        failed = [gate for gate in verdict.gates if not gate.passed]
+        if len(failed) != 1 or failed[0].name != "differential":
+            return False
+        blocking = failed[0].details.get("divergences", {})
+        if not blocking or any(signature_api(signature) in set(own_apis) for signature in blocking):
+            return False
+        if any(not entry.get("input") for entry in blocking.values()):
+            return False  # a call on a stored object can't be replayed alone
+        from portwright.toolchain import build_python_package
+
+        head = self.workspaces.head()
+        site = self.paths.build / "sites" / f"main-{head[:12]}"
+        if not (site / "ok").exists():
+            built = build_python_package(self.paths.port, f"crates/{self.py_crate}", site, target_dir=self._target("main"))
+            if built.returncode != 0:
+                self._log(f"  {task_id}: couldn't build main to compare against; its differences block")
+                return False
+            site.mkdir(parents=True, exist_ok=True)
+            (site / "ok").write_text(head)
+        # Replay each difference's own recorded input on main. Gating main afresh missed
+        # most of them: a check stops at its first difference, so where main has other
+        # bugs, later calls never ran there.
+        replay = self.paths.build / "replay" / task_id
+        if replay.exists():
+            shutil.rmtree(replay)
+        replay.mkdir(parents=True)
+        add_regressions(replay, blocking)
+        from portwright.gates.differential import run_checks
+
+        run = run_checks(replay, self.reference, {**self.reference, "path": str(site)}, seed=seed,
+                         approved=sorted(self.run_state.read()["approved_differences"]))
+        seen = {json.dumps(entry.get("input"), sort_keys=True) for entry in run.divergences.values()}
+        new = sorted(signature for signature, entry in blocking.items()
+                     if json.dumps(entry["input"], sort_keys=True) not in seen)
+        if new:
+            self._log(f"  {task_id}: {len(new)} of {len(blocking)} kinds of difference in merged APIs aren't on main; they block")
+            return False
+        self._log(f"  {task_id}: all {len(blocking)} kinds of difference are in merged APIs and already on main; "
+                  "left to the fix rounds as pending regressions")
+        return True
 
     def _task_coverage(self, task_id: str, path: Path) -> tuple[bool, str]:
         """Measure how much of the task's new Rust the checks run, before it merges.
@@ -1134,7 +1194,7 @@ class Porter:
             return None
         if not self.workspaces.changed_since_branch(workspace):
             return None
-        self._log(f"  {task_id}: a person's ruling changed its gate since the last rejection; checking that work again first")
+        self._log(f"  {task_id}: its gate changed since the last rejection (a ruling, or a reopen after a harness fix); checking that work again first")
         # Not a seed any agent session will see: the next attempt is gated on seed + attempts + 1.
         return self._merge_task(task_id, workspace, self.config.seed + 100_000 + task["attempts"])
 
@@ -1226,11 +1286,13 @@ class Porter:
     def _flush_regressions(self) -> None:
         """Add saved failures to the locked checks. Only harness code may do this."""
         pending = self.paths.control / "pending_regressions.json"
-        if not pending.exists():
-            return
-        add_regressions(self.paths.checks, json.loads(pending.read_text()))
-        pending.unlink()
-        self._lock_checks()
+        before = hash_tree(self.paths.checks)
+        # Always run, so saved cases that can't be replayed are dropped too (#132).
+        add_regressions(self.paths.checks, json.loads(pending.read_text()) if pending.exists() else {})
+        if pending.exists():
+            pending.unlink()
+        if hash_tree(self.paths.checks) != before:
+            self._lock_checks()
 
     def _phase_port(self) -> None:
         self.board.release_all()  # claims left by a run that crashed or was killed
@@ -1262,6 +1324,23 @@ class Porter:
         verdict = check()
         # The last rejected attempt, so its work isn't redone, even after the run resumes.
         carried, rejection = self._load_carry(name)
+        if carried and not verdict.passed:
+            # Gate the kept attempt as it is first. Approvals and harness fixes made while
+            # the run was stopped can pass it; handed to a debugger instead, pygments'
+            # passing attempt was edited three rounds running and broke each time (#127).
+            task = f"fix-{name}-kept"
+            workspace = self.workspaces.create(task, start=carried)
+            merged = self.workspaces.merge(task, workspace, lambda path: self._gate_full(path, task))
+            self.workspaces.discard(task)
+            resources.remove_tree(self._target(task))
+            if merged.merged:
+                self._log(f"  {name}: the kept attempt passes as it is; merged")
+                carried, rejection = None, ""
+                self._save_carry(name, None, "")
+                verdict = check()
+            elif merged.reason == "gate":
+                rejection = merged.detail[-4000:]
+                self._save_carry(name, carried, rejection)
         earlier_requests = {path.name for path in (self.paths.control / "requests").glob("*.json")} if (self.paths.control / "requests").is_dir() else set()
         for round_number in range(1, self.config.fix_rounds + 1):
             if verdict.passed:
@@ -1394,6 +1473,7 @@ class Porter:
 
     def _phase_harden(self) -> None:
         config = self.config
+        self._flush_regressions()
         self._add_fuzz_targets()
         for cycle in range(1, config.harden_cycles + 1):
             self._log(f"  harden cycle {cycle}")
@@ -1473,6 +1553,7 @@ class Porter:
         lost = self._checks_lost(before)
         self_check = self_comparison_gate(
             self.paths.checks, self.reference, api=self.api, seed=self.config.seed, max_examples=self.config.examples,
+            raise_only=self.raise_only,
         )
         if lost or not self_check.passed:
             reason = f"it removed {', '.join(lost[:10])}" if lost else f"the checks disagree with the original itself: {self_check.summary}"

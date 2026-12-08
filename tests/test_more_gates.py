@@ -440,3 +440,21 @@ def test_mocks_that_arrive_through_fixtures_count_as_internals(tmp_path):
         "def test_clean(plain):\n    pass\n"
     )
     assert private_test_names(tests) == {"test_direct", "test_through_another", "test_conftest"}
+
+
+def test_fuzz_targets_are_the_manifest_bins_not_shared_modules(tmp_path):
+    """#131: pygments' fuzz_targets/common.rs is a shared module, and running it as a
+    target failed to build and was reported as a crash."""
+    from portwright.gates.fuzz import list_fuzz_targets
+
+    targets = tmp_path / "fuzz" / "fuzz_targets"
+    targets.mkdir(parents=True)
+    for name in ("common", "style", "regexopt"):
+        (targets / f"{name}.rs").write_text("")
+    (tmp_path / "fuzz" / "Cargo.toml").write_text(
+        '[package]\nname = "f"\n\n[[bin]]\nname = "style"\npath = "fuzz_targets/style.rs"\n\n'
+        '[[bin]]\nname = "regexopt"\npath = "fuzz_targets/regexopt.rs"\n'
+    )
+    assert list_fuzz_targets(tmp_path) == ["regexopt", "style"]
+    (tmp_path / "fuzz" / "Cargo.toml").write_text('[package]\nname = "f"\n')
+    assert list_fuzz_targets(tmp_path) == ["common", "regexopt", "style"]

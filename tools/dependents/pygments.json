@@ -1,0 +1,46 @@
+{
+ "lib": "pygments",
+ "import_name": "pygments",
+ "distribution": "pygments",
+ "python": "3.12.14",
+ "port": "ports/pygments",
+ "original": {
+  "git": "https://github.com/pygments/pygments",
+  "commit": "a43b45dcf081b6010c6ab4428f149f7f6d2499c4"
+ },
+ "dependents": [
+  {
+   "name": "rich",
+   "version": "15.0.0",
+   "git": "https://github.com/Textualize/rich",
+   "commit": "6ac483cbea39cab124dfd3483bba70ffafb71050",
+   "lock": "rich.lock",
+   "tests": [
+    "tests"
+   ],
+   "test_requirements": [
+    "pytest==9.1.1",
+    "attrs"
+   ],
+   "pytest_args": [
+    "--deselect",
+    "tests/test_syntax.py::test_from_path_lexer_override",
+    "--deselect",
+    "tests/test_syntax.py::test_syntax_guess_lexer"
+   ],
+   "deselected_because": "Both need lexers outside the ported subset (Rust; ERB and Django templates). They pass with full Pygments and fail with the trimmed reference (runs-notes/pygments-decisions.md)."
+  },
+  {
+   "name": "pytest",
+   "version": "9.2.0",
+   "git": "https://github.com/pytest-dev/pytest",
+   "commit": "ae1d0ff57b8bd4252da9ade7353523ac0ac73281",
+   "lock": "pytest.lock",
+   "tests": [
+    "testing/io/test_terminalwriter.py",
+    "testing/test_terminal.py"
+   ],
+   "test_requirements": []
+  }
+ ]
+}

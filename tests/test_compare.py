@@ -294,3 +294,86 @@ def test_long_expressions_keep_distinct_signatures():
     assert len(probe_label([first])) < 120
     assert probe_label([]) == ""
     assert probe_label(["lambda s:\n  s"]) == " <lambda s: s>"
+
+
+def test_a_submodule_path_doesnt_depend_on_what_the_worker_imported_before(tmp_path):
+    """``sub.f`` names what callers reach after ``import lib.sub`` (#126).
+
+    Pygments' package doesn't import ``pygments.formatters`` itself; the port's native
+    module does. After a worker restart, the original raised "module 'pygments' has no
+    attribute 'formatters'" for every formatter constructor, and the port returned.
+    """
+    sides = []
+    for name, init in (("ref", ""), ("cand", "from . import sub\n")):
+        side = make_library(tmp_path / name, init)
+        (tmp_path / name / "lib" / "sub.py").write_text("def f(x):\n    return x + 1\n")
+        (tmp_path / name / "lib" / "broken.py").write_text("raise ValueError('broken on import')\n")
+        sides.append(side)
+    session = Session(*sides, timeout=2.0)
+    session.start()
+    try:
+        session.same("sub.f", 1)
+        session.same("missing.f", 1)  # neither an attribute nor a submodule: AttributeError on both sides
+        session.same("broken.f", 1)  # a submodule that fails to import raises its own error on both sides
+    finally:
+        session.close()
+
+
+def test_an_approved_difference_where_only_the_original_returns_an_object_goes_on(compare):
+    """#128: the port raised where the original returned an object, the difference was
+    approved, and reading the port's missing handle raised KeyError, ending the check."""
+    session = compare(
+        "class C: pass\ndef f(): return C()\ndef g(): return 2",
+        "def f(): raise ValueError('no')\ndef g(): return 2",
+    )
+    with pytest.raises(Divergence):
+        session.same("f")
+    session.approved = frozenset(entry["broad"] for entry in session.divergences.values())
+    assert session.same("f") is None
+    assert session.same("g") == {"t": "int", "v": "2"}
+
+
+def test_object_addresses_in_error_messages_are_ignored(compare):
+    """#130: pygments' "wrong state name (<words object at 0x...>)" differed on every run."""
+    body = "class C: pass\ndef f(): raise ValueError(f'wrong state name ({C()!r})')"
+    compare(body, "x = [object() for _ in range(99)]\n" + body).same("f")
+
+
+def test_other_hex_in_error_messages_is_still_compared(compare):
+    session = compare("def f(): raise ValueError('bad 0x1f')", "def f(): raise ValueError('bad 0xDEAD')")
+    with pytest.raises(Divergence):
+        session.same("f")
+
+
+def test_a_probe_difference_is_not_saved_as_a_replayable_input(compare):
+    """#132: "Filter [round trip]" was saved as a regression, and its replay failed in the
+    original too, so every later strengthening looked like checks that rarely return."""
+    session = compare(
+        "class C: pass\ndef f(): return C()",
+        "class C:\n    def __reduce__(self): raise TypeError('no pickling')\ndef f(): return C()",
+    )
+    with pytest.raises(Divergence):
+        session.same("f")
+    probes = {name: entry for name, entry in session.divergences.items() if "[round trip]" in name}
+    assert probes and all("input" not in entry for entry in probes.values())
+
+
+def test_saved_regressions_drop_probe_labels(tmp_path):
+    import json
+
+    from portwright.evaluation import add_regressions
+
+    plain = {"target": "f", "args": [], "kwargs": {}}
+    (tmp_path / "regressions.json").write_text(json.dumps([plain, {"target": "Filter [round trip]", "args": [], "kwargs": {}}]))
+    add_regressions(tmp_path, {"x": {"input": {"target": "Lexer [subclass]", "args": [], "kwargs": {}}}})
+    assert json.loads((tmp_path / "regressions.json").read_text()) == [plain]
+
+
+def test_a_crash_on_one_side_restarts_both_workers(compare):
+    """#134: only the crashed side restarted, so state the library keeps differed after."""
+    body = "calls = [0]\ndef bump():\n    calls[0] += 1\n    return calls[0]\n"
+    session = compare(body + "def f(): return 1", body + "import os\ndef f(): os._exit(7)")
+    assert session.same("bump") == {"t": "int", "v": "1"}
+    with pytest.raises(Divergence, match="crashed"):
+        session.same("f")
+    assert session.same("bump") == {"t": "int", "v": "1"}, "both sides start again from scratch"

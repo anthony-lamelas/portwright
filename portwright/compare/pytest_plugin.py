@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 
+import pytest
 from hypothesis import HealthCheck, settings
 
 from portwright.compare import session as session_module
@@ -40,6 +41,24 @@ def pytest_configure(config) -> None:
     # The public names are compared once per run, whatever the checks call (#93), and
     # first, so their differences lead the list agents see.
     _surface_problems[:] = active.check_surface()
+
+
+_last_file: list[str] = []
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item) -> None:
+    """Start each check file with fresh workers on both sides.
+
+    State a library keeps, such as pygments' token types, otherwise built up over the
+    whole run: late in a long gate, results that list it (``StyleMeta.list_styles``,
+    ``Token.subtypes``) grew until the port's worker ran out of memory encoding them,
+    on whichever API came next (#134).
+    """
+    where = str(item.path)
+    if _last_file and _last_file[0] != where:
+        session_module.current().restart()
+    _last_file[:] = [where]
 
 
 def pytest_runtest_logreport(report) -> None:

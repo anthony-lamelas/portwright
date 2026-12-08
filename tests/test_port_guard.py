@@ -153,3 +153,62 @@ def test_probe():
 '''.replace("from portwright.compare import same", "from portwright.compare import PythonExpression, same"))
     run = run_checks(checks, reference, port, max_examples=5, seed=1)
     assert not run.divergences and run.exit_status == 0, json.dumps(run.divergences)[:1500] + run.output[-1500:]
+
+
+@pytest.mark.skipif(not image_available() or not isolation.enabled(), reason="needs the toolchain image")
+def test_check_inputs_may_use_temporary_files_on_both_sides(where):
+    """The original's workers can write /tmp, so the port's must too (#125).
+
+    Pygments' checks build outfiles in a TemporaryDirectory. In the read-only port
+    container that failed while building the input, so every such call got
+    different inputs on each side, and the debuggers couldn't fix what wasn't a bug.
+    """
+    reference, port, checks = _setup(where, "tmp", ORIGINAL)
+    (checks / "test_toy.py").write_text(CHECKS + '''
+
+def test_tmp():
+    same("f", PythonExpression(
+        "(lambda tempfile, os: (lambda d: (open(os.path.join(d.name, 'x'), 'w').write('abc'), d)[1])"
+        "(tempfile.TemporaryDirectory()))(__import__('tempfile'), __import__('os')) and 3"))
+''')
+    run = run_checks(checks, reference, port, max_examples=5, seed=1)
+    assert not run.divergences and run.exit_status == 0, json.dumps(run.divergences)[:1500] + run.output[-1500:]
+
+
+def test_a_port_worker_that_dies_reports_its_last_output(where):
+    """#133: through the port's container a crash arrived as a bare "crashed", so
+    pygments' debuggers chased crashes whose panic message nobody saw."""
+    reference, port, checks = _setup(where, "crash", '''
+        import os, sys
+        def f(x):
+            if x == 7:
+                sys.stderr.write("thread 'main' panicked at src/lib.rs:1:1: boom 7\\n")
+                sys.stderr.flush()
+                os.abort()
+            return x * 2 + 1
+    ''')
+    (checks / "test_toy.py").write_text(CHECKS + '''
+
+def test_seven_then_more():
+    same("f", 7)
+    same("f", 8)
+''')
+    run = run_checks(checks, reference, port, max_examples=5, seed=1)
+    examples = [entry["example"] for entry in run.divergences.values()]
+    assert any("panicked at src/lib.rs:1:1: boom 7" in text for text in examples), json.dumps(run.divergences)[:2000]
+
+
+def test_each_check_file_starts_with_fresh_workers(where):
+    """#134: state built by one check file reached the next, until results listing it
+    grew past what the port's worker could encode."""
+    stateful = "calls = [0]\ndef bump():\n    calls[0] += 1\n    return calls[0]\n"
+    reference, port, checks = _setup(where, "fresh", stateful)
+    (Path(reference["path"]) / "toy" / "__init__.py").write_text(stateful)
+    for name in ("test_a.py", "test_b.py"):
+        (checks / name).write_text(
+            "from portwright.compare import same\n\n"
+            "def test_first():\n    assert same('bump') == {'t': 'int', 'v': '1'}\n\n"
+            "def test_second():\n    assert same('bump') == {'t': 'int', 'v': '2'}\n"
+        )
+    run = run_checks(checks, reference, port, max_examples=5, seed=1)
+    assert run.exit_status == 0 and not run.divergences, run.output[-2000:]

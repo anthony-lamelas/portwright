@@ -1,0 +1,9 @@
+# Exact versions for rich 15.0.0's tests, without pygments (the original or the port is installed separately).
+# Regenerate with: python tools/dependents/run.py --lib pygments --lock
+attrs==26.1.0
+iniconfig==2.3.1
+markdown-it-py==4.3.0
+mdurl==0.1.2
+packaging==26.4
+pluggy==1.7.0
+pytest==9.1.1

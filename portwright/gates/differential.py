@@ -32,6 +32,62 @@ class CheckRun:
     samples: list = field(default_factory=list)  # matched calls, for plain_replay
 
 
+def _mentions(text: str, apis: set[str]) -> bool:
+    """Whether source text names one of ``apis`` in a string, the way checks call APIs.
+
+    Checks name an API as a string (``same("util.get_int_opt", ...)``), sometimes
+    built from a prefix (``"lexers.data.YamlLexer." + name``), so the owner's
+    prefix counts too.
+    """
+    for api in apis:
+        names = [api]
+        if "." in api:
+            names.append(api.rsplit(".", 1)[0] + ".")
+        for name in names:
+            if f'"{name}' in text or f"'{name}" in text:
+                return True
+    return False
+
+
+def select_checks(checks_dir: str | Path, apis) -> list[str] | None:
+    """The check tests that name one of ``apis``, as pytest node ids (#109).
+
+    While other tasks' modules are still stubs, running every check makes the
+    calls that import them fail slowly, and the whole run can time out, failing a
+    task whose own APIs are fine. A file whose module-level code names an API (a
+    table of names its tests sample from) is selected whole. None means no test
+    names any of them, so the caller runs everything.
+    """
+    import ast
+
+    checks_dir = Path(checks_dir).resolve()
+    apis = set(apis)
+    selected = []
+    for path in sorted(checks_dir.glob("test_*.py")):
+        text = path.read_text(encoding="utf-8")
+        if not _mentions(text, apis):
+            continue
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            selected.append(str(path))
+            continue
+        tests, whole = [], False
+        for node in tree.body:
+            segment = ast.get_source_segment(text, node) or ""
+            if not _mentions(segment, apis):
+                continue
+            is_test = (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test")) or (
+                isinstance(node, ast.ClassDef) and node.name.startswith("Test"))
+            if is_test:
+                tests.append(f"{path}::{node.name}")
+            else:
+                whole = True
+                break
+        selected.extend([str(path)] if whole else tests)
+    return selected or None
+
+
 def run_checks(
     checks_dir: str | Path,
     reference: dict,
@@ -45,8 +101,11 @@ def run_checks(
     approved: list[str] | tuple = (),
     writable=(),
     python_version: str | None = None,
+    targets: list[str] | None = None,
 ) -> CheckRun:
     """Run the check files in a separate process and collect their results.
+
+    ``targets`` limits the run to these pytest node ids inside ``checks_dir``.
 
     The checks, and both versions they compare, run inside the toolchain image
     (see ``portwright.isolation``). ``writable`` lists folders they may write to,
@@ -84,7 +143,7 @@ def run_checks(
             )
         )
         command = [
-            isolation.python(sys.executable, python_version), "-m", "pytest", str(checks_dir),
+            isolation.python(sys.executable, python_version), "-m", "pytest", *(targets or [str(checks_dir)]),
             "-p", "portwright.compare.pytest_plugin",
             "-p", "no:cacheprovider",
             "--rootdir", str(checks_dir),
@@ -121,11 +180,18 @@ def is_built_port(path: str | Path) -> bool:
     return any(Path(path).rglob("*.so")) or any(Path(path).rglob("*.pyd"))
 
 
-def _reach_problems(stats: dict, api: list[str] | None) -> dict:
-    """Find APIs the checks never call, or call only with inputs that fail."""
+def _reach_problems(stats: dict, api: list[str] | None, raise_only=()) -> dict:
+    """Find APIs the checks never call, or call only with inputs that fail.
+
+    APIs whose original body only raises (``raise_only``) can't return normally, so
+    calling them is enough (#108).
+    """
     never_called = sorted(set(api or []) - set(stats))
     never_returned = {}
+    exempt = set(raise_only or ())
     for name, counts in sorted(stats.items()):
+        if name in exempt:
+            continue
         ratio = counts["returned"] / counts["calls"]
         if ratio < MIN_RETURN_RATIO:
             never_returned[name] = {
@@ -145,6 +211,7 @@ def differential_gate(
     seed: int = 0,
     max_examples: int = 200,
     timeout: float = 10.0,
+    raise_only: list[str] | None = None,
 ) -> GateResult:
     """Pass only if the checks really ran, reached the API, and found no differences."""
     run = run_checks(
@@ -156,7 +223,7 @@ def differential_gate(
             f"checks did not run (pytest exit {run.exit_status})",
             {"output": run.output[-4000:]},
         )
-    reach = _reach_problems(run.stats, api)
+    reach = _reach_problems(run.stats, api, raise_only)
     details = {
         "calls": sum(counts["calls"] for counts in run.stats.values()),
         "stats": run.stats,
@@ -194,14 +261,14 @@ def _mostly_uncompared(stats: dict) -> dict[str, str]:
     }
 
 
-def self_comparison_gate(checks_dir, side: dict, *, api=None, seed=0, max_examples=200) -> GateResult:
+def self_comparison_gate(checks_dir, side: dict, *, api=None, seed=0, max_examples=200, raise_only=None) -> GateResult:
     """Compare a library with itself. Any difference means it's nondeterministic or the runner is broken.
 
     Also fails checks that send over a quarter of an API's calls (and at least 20) to
     inputs where the original times out or crashes, since those calls are never compared.
     """
     result = differential_gate(
-        checks_dir, side, side, api=api, seed=seed, max_examples=max_examples
+        checks_dir, side, side, api=api, seed=seed, max_examples=max_examples, raise_only=raise_only
     )
     uncompared = _mostly_uncompared(result.details.get("stats", {}))
     if result.passed and uncompared:

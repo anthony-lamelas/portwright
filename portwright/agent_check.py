@@ -26,7 +26,8 @@ def main() -> int:
     reference = config["reference"] | {"python": sys.executable}
     if mode == "checks":
         results = [
-            self_comparison_gate("/work/checks", reference, api=config["api"], max_examples=100),
+            self_comparison_gate("/work/checks", reference, api=config["api"], max_examples=100,
+                                 raise_only=config.get("raise_only", [])),
             coverage_gate("/work/checks", reference, minimum=config.get("coverage_minimum", 80), max_examples=100),
         ]
         for gate in results:

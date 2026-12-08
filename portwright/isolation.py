@@ -38,6 +38,8 @@ TIMEOUT_EXIT = 124  # coreutils timeout
 PORT_MEMORY_MB = 2048
 PORT_SOCKET_DIR = "/portwright-port"
 PORT_SOCKET = f"{PORT_SOCKET_DIR}/workers.sock"
+# A writable /tmp for the port's workers, as the original's have; nothing outside it is writable.
+PORT_TMPFS = "/tmp:rw,nosuid,nodev,size=64m,mode=1777"
 COMPARE_DIR = REPO_ROOT / "portwright" / "compare"
 
 
@@ -70,6 +72,10 @@ class PortHost:
             "docker", "run", "-d", "--rm", "--name", name, "--label", "portwright.gate=1",
             "--network", "none", "--read-only", "--memory", memory, "--memory-swap", memory,
             "--pids-limit", "512", "--cap-drop", "ALL",
+            # The original's workers run in the gate container, whose /tmp is writable.
+            # Without one here, check inputs built with tempfile failed only on the
+            # port's side, so every such call got different inputs (#125).
+            "--tmpfs", PORT_TMPFS,
             "--user", f"{os.getuid()}:{os.getgid()}", "-w", "/",
             *env,
             *_mount(self.site, "ro"),

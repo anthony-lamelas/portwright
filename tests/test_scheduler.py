@@ -314,6 +314,33 @@ def test_a_resumed_fix_loop_continues_from_its_last_rejected_attempt(workspaces,
     assert "rejected that attempt" in prompts[-2]
 
 
+def test_a_resumed_fix_loop_gates_its_kept_attempt_before_any_debugger(workspaces, tmp_path):
+    """#127: pygments' kept final_parity attempt passed once a harness fix and an approval
+    landed, but the resumed loop handed it to debuggers, whose edits broke it three times."""
+    from portwright.orchestrator import RunStopped
+
+    sessions = []
+
+    def agent(_role, task, _prompt, _mounts):
+        sessions.append(task)
+        path = workspaces.worktrees / task
+        (path / "a.txt").write_text(f"attempt {len(sessions)}\n")
+
+    stub = fix_loop_stub(workspaces, tmp_path, agent, rounds=1)
+    stub._arbitrate = lambda *args: []
+    with pytest.raises(RunStopped):
+        Porter._fix_until(stub, "final_parity", lambda: SimpleNamespace(passed=False, for_agent=lambda: "fails"), "Fix it.")
+    assert sessions == ["fix-final_parity-1"]
+    sessions.clear()
+    stub._gate_full = lambda *_: (True, "")  # a person approved what was left
+    landed = []
+    verdicts = iter([SimpleNamespace(passed=False, for_agent=lambda: "fails"), SimpleNamespace(passed=True)])
+    Porter._fix_until(stub, "final_parity", lambda: landed.append(1) or next(verdicts), "Fix it.")
+    assert sessions == [], "no debugger touched the kept attempt"
+    assert (workspaces.repo / "a.txt").read_text() == "attempt 1\n"
+    assert "final_parity" not in stub.run_state.read()["fix_carry"]
+
+
 def test_requests_from_before_a_resume_dont_stop_the_loop_again(workspaces, tmp_path):
     from portwright.orchestrator import RunStopped
 

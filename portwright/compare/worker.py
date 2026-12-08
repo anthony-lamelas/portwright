@@ -34,6 +34,10 @@ DEPTH_LIMIT = 40
 _ADDRESS = re.compile(r"(?<=\bat )0x[0-9a-fA-F]+")
 
 
+def _unaddressed(value):
+    return _ADDRESS.sub("0x_", value) if isinstance(value, str) else value
+
+
 class PythonExpression:
     """A Python expression both sides evaluate, for inputs like callback functions."""
 
@@ -175,8 +179,11 @@ def _describe_exception(exc, depth=0, seen=()):
         "kind": "raised",
         "type": type(exc).__qualname__,
         "mro": [_class_name(cls) for cls in type(exc).__mro__],
-        "args": canon(exc.args, Handles(), depth + 1, seen),
-        "message": _safe(str, exc),
+        # Addresses are masked in messages too, as in reprs: the original's own differ
+        # from run to run, and pygments' "wrong state name (<words object at 0x...>)"
+        # needed an approval for every new input (#130).
+        "args": canon(tuple(_unaddressed(item) for item in exc.args), Handles(), depth + 1, seen),
+        "message": _unaddressed(_safe(str, exc)),
         "attributes": _exception_attributes(exc, depth, seen),
     }
 
@@ -313,8 +320,29 @@ def _resolve(request, module, handles):
         target = module
         path = request["path"].split(".")
     for name in path:
-        target = getattr(target, name)
+        target = _attribute(target, name)
     return target
+
+
+def _attribute(target, name):
+    """``target.name``, importing it first when ``target`` is a package and ``name`` its submodule.
+
+    A path such as ``formatters.other.NullFormatter`` names what callers reach after
+    ``import pygments.formatters.other``. A package only gets a submodule attribute once
+    something imports it, so plain getattr worked or raised AttributeError depending on
+    what the worker had happened to import before, as after a restart (#126).
+    """
+    try:
+        return getattr(target, name)
+    except AttributeError:
+        if not isinstance(target, types.ModuleType) or not hasattr(target, "__path__"):
+            raise
+        try:
+            return importlib.import_module(f"{target.__name__}.{name}")
+        except ModuleNotFoundError as exc:
+            if exc.name != f"{target.__name__}.{name}":
+                raise  # the submodule exists but failed to import
+        raise
 
 
 # Categories Python's default filters hide outside __main__. They mostly come from the
@@ -326,7 +354,7 @@ _HIDDEN_BY_DEFAULT = (DeprecationWarning, PendingDeprecationWarning, ImportWarni
 def _describe_warnings(caught) -> list:
     """The warnings a call raised, in order: class and message, not where they came from."""
     return [
-        {"category": _class_name(item.category), "message": _safe(str, item.message)}
+        {"category": _class_name(item.category), "message": _unaddressed(_safe(str, item.message))}
         for item in caught
         if not issubclass(item.category, _HIDDEN_BY_DEFAULT)
     ]
@@ -517,8 +545,21 @@ def run_request(request, module, handles):
     occurrence is recorded (filter "always"), so a warning Python would show once per
     place in the code is compared on every call, on both sides alike.
     """
-    args = [decode(item, handles) for item in request.get("args", [])]
-    kwargs = {key: decode(item, handles) for key, item in request.get("kwargs", {}).items()}
+    try:
+        args = [decode(item, handles) for item in request.get("args", [])]
+        kwargs = {key: decode(item, handles) for key, item in request.get("kwargs", {}).items()}
+    except Exception as exc:
+        # An input that can't be built, such as a Python expression using a module
+        # the port hasn't written yet, used to kill the worker, so a difference said
+        # only "crashed". It stays a crash, with the reason kept (#110).
+        return {"kind": "crashed", "input_error": _describe_exception(exc)}
+    # The inputs as built, before the call can change them. Inputs from Python
+    # expressions that use the library can already differ between the sides (#112).
+    try:
+        inputs = {"args": [canon(item, handles) for item in args],
+                  "kwargs": {key: canon(item, handles) for key, item in kwargs.items()}}
+    except Exception:
+        inputs = None
     captured = io.StringIO()
     outcome = {}
     with contextlib.redirect_stdout(captured), warnings.catch_warnings(record=True) as caught:
@@ -542,6 +583,7 @@ def run_request(request, module, handles):
         if request["op"] == "call":
             # Calls that construct a class get a subclass probe too (Session._probe).
             outcome["called_class"] = isinstance(target, type)
+    outcome["inputs"] = inputs
     outcome["args_after"] = [canon(item, handles) for item in args]
     outcome["kwargs_after"] = {key: canon(item, handles) for key, item in kwargs.items()}
     outcome["stdout"] = captured.getvalue()
@@ -756,6 +798,11 @@ def main() -> int:
     # Keep the real stdout for protocol messages. Anything writing to file
     # descriptor 1 afterward, such as native code, can't corrupt the protocol.
     protocol = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
+    # A segfault or abort in native code then leaves a traceback on stderr, which a
+    # worker host passes on with the crash (#133).
+    import faulthandler
+
+    faulthandler.enable()
     os.dup2(2, 1)
     sys.path.insert(0, options.path)
     _limit_memory()
