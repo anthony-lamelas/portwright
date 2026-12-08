@@ -64,3 +64,23 @@ def test_a_drop_in_wheel_installs_as_the_original(tmp_path):
     found = {d.metadata["Name"]: d.version for d in importlib.metadata.distributions(path=[str(site)])}
     assert found == {"parse": "1.22.4"}
     assert "parse/parse.cpython-312-x86_64-linux-gnu.so,sha256=" in record and "stale" not in record
+
+
+def test_module_aliases_bind_an_import_name_to_the_library(tmp_path):
+    """tomli's dependents import tomllib on 3.11+, so the report aliases it to the library (#200)."""
+    import subprocess
+    import sys
+
+    import pytest
+
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(tmp_path / "venv")], check=True)
+    python = tmp_path / "venv" / "bin" / "python"
+    runner = object.__new__(dependents.Runner)
+    runner.config = {"module_aliases": {"portwright_alias_probe": "json"}}
+    runner.write_aliases(python)
+    probe = "import json, portwright_alias_probe; print(portwright_alias_probe is json)"
+    shown = subprocess.run([str(python), "-I", "-c", probe], capture_output=True, text=True)
+    assert shown.stdout.strip() == "True", shown.stderr
+    runner.config = {"module_aliases": {"bad name; import os": "json"}}
+    with pytest.raises(ValueError):
+        runner.write_aliases(python)

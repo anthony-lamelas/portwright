@@ -12,6 +12,8 @@ python tools/dependents/run.py --lib parse --lock          # regenerate the lock
 
 It needs git, uv, network access to PyPI and GitHub, and Docker with the toolchain image to build the wheel. Dependents' tests run on the host, unsandboxed, so list only projects whose tests you would run anyway. Before running a port's tests, it checks which installed distribution provides the import name, so a run can't silently test the original twice.
 
+A library that is also in the standard library under another name, as tomli is `tomllib`, can set `"module_aliases": {"tomllib": "tomli"}` in its config. Dependents import the standard-library name on newer Pythons, so each venv (original and port alike) binds that name to the installed library at startup.
+
 ## parse (2026-11-27): 16 tests flagged, two causes
 
 Report: [`reports/parse.md`](reports/parse.md). Dependents: **parse_type 0.6.6**, a set of extensions built on parse (331 of 334 tests pass with the original), and **pytest-bdd 9.0.1**, whose step parsers use parse and parse_type (145 of 146 pass with the original). Both original runs agreed on every test, so no flaky tests had to be set aside.
