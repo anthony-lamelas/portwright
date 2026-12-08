@@ -1,6 +1,6 @@
 #!/bin/bash
 # Start (or resume) one recheck run detached, as ubuntu: runs-notes/launch.sh NAME [extra run args, e.g. --regate]
-# Run dirs are runs/recheck-NAME; output goes to runs/recheck-NAME.out. See runs-notes/recheck.md (#260).
+# Run dirs are runs/recheck-NAME (plus $SUFFIX if set); output goes to runs/recheck-NAME$SUFFIX.out. See runs-notes/recheck.md (#260).
 set -e
 cd "$(dirname "$0")/.."
 name=$1; shift
@@ -19,7 +19,7 @@ case $name in
   *) echo "unknown port $name"; exit 1 ;;
 esac
 mkdir -p runs && chown ubuntu:ubuntu runs
-nohup setsid as-porter .venv/bin/python -m portwright.cli run --run-dir "runs/recheck-$name" "${args[@]}" \
-  --auth subscription --wait --also-python 3.13 "$@" >> "runs/recheck-$name.out" 2>&1 < /dev/null &
+nohup setsid as-porter .venv/bin/python -m portwright.cli run --run-dir "runs/recheck-$name${SUFFIX}" "${args[@]}" \
+  --auth subscription --wait --also-python 3.13 "$@" >> "runs/recheck-$name${SUFFIX}.out" 2>&1 < /dev/null &
 disown
 echo "started $name (pid $!)"

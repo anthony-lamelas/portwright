@@ -589,8 +589,18 @@ class Porter:
                         for name in ("self_comparison", "coverage", "canaries") if name in gates]
         verdict = self._verify_main()
         results += [GateResult(f"main_{gate.name}", gate.passed, gate.summary, gate.details) for gate in verdict.gates]
-        if verdict.site:
-            results.append(self._record(plain_replay_gate(verdict.site, config.module, verdict.samples)))
+        built = bool(verdict.site) and any(Path(verdict.site).rglob("*.so"))
+        later = ["plain_replay", "holdout_tests", *(["drop_in"] if config.dependents else []),
+                 *(f"differential_py{version}" for version in config.also_python), "rust_mutation"]
+        if not built:
+            # The whole port's gates stopped before building it, so nothing can import it.
+            failed = next((gate for gate in verdict.gates if not gate.passed), None)
+            why = f"not run: the port wasn't built ({failed.name if failed else 'build'} failed first)"
+            results += [self._record(GateResult(name, False, why, {})) for name in later if name != "rust_mutation"]
+            results.append(self._fuzz())
+            results.append(self._record(GateResult("rust_mutation", False, why, {})))
+            return self._write_regate(results)
+        results.append(self._record(plain_replay_gate(verdict.site, config.module, verdict.samples)))
         results.append(self._record(self._holdout_gate(), "holdout_tests"))
         if config.dependents:
             results.append(self._record(self._drop_in_gate()))
@@ -605,6 +615,9 @@ class Porter:
         finally:
             resources.remove_tree(self.paths.build / "mutation")
             self._drop_target("mutation")
+        return self._write_regate(results)
+
+    def _write_regate(self, results: list[GateResult]) -> list[GateResult]:
         atomic_write(self.paths.control / "regate.json", json.dumps([
             {"name": gate.name, "passed": gate.passed, "summary": gate.summary,
              "divergences": sorted(gate.details.get("divergences", {}))[:80] if isinstance(gate.details, dict) else []}

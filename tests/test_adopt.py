@@ -177,3 +177,26 @@ def test_a_published_port_is_regated_then_finished_without_porting_again():
     assert not roles & {"planner", "porter"}, agents.calls
     assert not [call for call in agents.calls if re.search(r"test_writer-(checks\d|fuzz)$", call)], agents.calls
     assert state["checks_hash"] == porter.run_state.read()["checks_hash"]
+
+
+def test_regate_reports_gates_it_cant_run_when_the_port_doesnt_build(tmp_path, monkeypatch):
+    from portwright.evaluation import Verification
+    from portwright.gates import GateResult
+
+    folder = published(tmp_path)
+    config = Config(lib="textkit", module="textkit", source=tmp_path, package_path="textkit", tests_path="tests",
+                    url="https://example.invalid/textkit", run_dir=tmp_path / "run", adopt=str(folder),
+                    also_python=["3.13"])
+    porter = Porter(config, FakeAgents())
+    porter._adopt_published(folder)
+    porter.run_state.update(lambda d: d["phases_done"].append("intake"))
+    monkeypatch.setattr(Porter, "_judge_checks", lambda self: (True, ""))
+    integrity = GateResult("integrity", False, "1 integrity problems", {})
+    monkeypatch.setattr(Porter, "_verify_main", lambda self, **_: Verification(False, [integrity], site=""))
+    monkeypatch.setattr(Porter, "_fuzz", lambda self: GateResult("fuzz", True, "no crashes", {}))
+    results = {gate.name: gate for gate in porter.regate()}
+    assert results["main_integrity"].passed is False
+    for name in ("plain_replay", "holdout_tests", "differential_py3.13", "rust_mutation"):
+        assert not results[name].passed and "integrity failed first" in results[name].summary
+    assert results["fuzz"].passed
+    assert {g["name"] for g in json.loads((porter.paths.control / "regate.json").read_text())} == set(results)
