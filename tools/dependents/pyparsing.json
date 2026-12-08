@@ -1,0 +1,32 @@
+{
+ "lib": "pyparsing",
+ "import_name": "pyparsing",
+ "distribution": "pyparsing",
+ "python": "3.12.14",
+ "port": "ports/pyparsing",
+ "original": {
+  "git": "https://github.com/pyparsing/pyparsing",
+  "commit": "d90d38b283efaece7ac7cace7050ba55cb82abe5"
+ },
+ "dependents": [
+  {
+   "name": "pyhocon",
+   "version": "0.3.63",
+   "git": "https://github.com/chimpler/pyhocon",
+   "commit": "b11bd6556b9529c768c876548782ac394837dbe8",
+   "lock": "pyhocon.lock",
+   "tests": ["tests"],
+   "test_requirements": ["pytest==9.1.1", "mock==5.2.0", "python-dateutil==2.9.0.post0"]
+  },
+  {
+   "name": "packaging",
+   "version": "21.3",
+   "git": "https://github.com/pypa/packaging",
+   "commit": "b10b90a7d1c3afac6852462fa2548db231810adf",
+   "lock": "packaging.lock",
+   "tests": ["tests/test_markers.py", "tests/test_requirements.py"],
+   "test_requirements": ["pytest==7.4.4"],
+   "pytest_args": ["-o", "addopts="]
+  }
+ ]
+}

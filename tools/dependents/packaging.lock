@@ -1,0 +1,5 @@
+# Exact versions for packaging 21.3's tests, without pyparsing (the original or the port is installed separately).
+# Regenerate with: python tools/dependents/run.py --lib pyparsing --lock
+iniconfig==2.3.1
+pluggy==1.7.0
+pytest==7.4.4
