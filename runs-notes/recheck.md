@@ -108,7 +108,7 @@ The 3.13 wording belongs to pc_re, which isodate vendors: pc_re's fix comes firs
 
 - `uv` was only in `/root/.local/bin`, which `ubuntu` can't reach, so the dependents gate failed with `Permission denied: 'uv'`; copied to `/usr/local/bin/uv`.
 - The container restarted four times (about 01:30, 03:55, 12:34 and 13:09 UTC) and killed every run. The last two came the second a scheduled check-in woke an idle session: the container is reclaimed while no tool task is running, so detached runs only progress while a tracked watcher task keeps the session busy. #260's resumable re-gate keeps each finished gate, and `keepalive` relaunches the fix runs from their saved state. Keepalives run in one detached `nohup setsid` supervisor (one loop per run), since tool background tasks stop after two hours.
-- `runs/recheck-pc_re-stock` is a diagnostic copy of pc_re's run with `strict_pyo3` off, to see the gates past the strict-PyO3 integrity failure. It is not republished. Its re-gate stopped once at `differential_py3.13` on a harness crash (#262) and was resumed.
+- `runs/recheck-pc_re-stock` is a diagnostic copy of pc_re's run with `strict_pyo3` off, to see the gates past the strict-PyO3 integrity failure. It is not republished. Its re-gate stopped once at `differential_py3.13` on a harness crash (#262) and was resumed. Result: 11 of 13 pass. With stock PyO3 the port builds, and the differential shows 4 kinds of difference (the protocol probes: copying a Match, pickling a Pattern, `error` subclass arguments) plus 60 kinds on 3.13; holdout tests 242/242, Rust mutants 39/39. pc_re's own fix run (strict PyO3) has since cleared the main differential: no differences across 71867 calls.
 
 ## What changed and why
 
