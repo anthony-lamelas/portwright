@@ -483,7 +483,7 @@ def test_a_resumed_run_puts_back_checks_a_stop_left_half_changed(tmp_path):
 
 
 def test_hardening_resumes_where_a_stop_left_it(tmp_path, monkeypatch):
-    """#136: each container restart sent pygments' hardening back to cycle 1, and a
+    """#139: each container restart sent pygments' hardening back to cycle 1, and a
     restart came every hour or two while a cycle takes about two and a half."""
     import portwright.orchestrator as orchestrator
     from portwright.state import JsonStore

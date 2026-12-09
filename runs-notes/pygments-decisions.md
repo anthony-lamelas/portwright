@@ -246,9 +246,9 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
 - **Decided by the agent:** I moved that file to `runs-logs/test_strengthen.interrupted-2.py`, which returns the checks to the exact state the user approved locking at 20:45. No re-lock was needed. Rejected alternative: ask the user again, although nothing new would be locked. Then I restarted Docker and relaunched at 23:22 (harden cycle 1 again), with keepalive.
 - **Harness #135:** a resumed run now does this itself when a checks-before snapshot matches the lock.
 
-### Container restarts every 1–2 hours; harness #136 (2026-12-09 about 01:40–03:50 UTC)
+### Container restarts every 1–2 hours; harness #139 (2026-12-09 about 01:40–03:50 UTC)
 
 - My turns hit the 5-hour usage limit until 01:30, so the restart at about 23:50 went unnoticed until 01:44.
   - Relaunched at 01:44: checks matched the lock, and Docker was restarted.
   - Another restart at about 03:35, during cycle 1's mutation testing again. Relaunched at 03:37.
-- **Harness #136:** hardening now resumes from its saved cycle and passed steps, as long as main and the checks are unchanged. It takes effect at the next relaunch, which, at this restart rate, will come soon.
+- **Harness #139:** hardening now resumes from its saved cycle and passed steps, as long as main and the checks are unchanged. It takes effect at the next relaunch, which, at this restart rate, will come soon.

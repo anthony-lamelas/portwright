@@ -1559,7 +1559,7 @@ class Porter:
         self._record(self._rust_coverage())
         self._review("harden")
 
-    # Hardening's progress, so a stop doesn't send it back to cycle 1 (#136). Pygments'
+    # Hardening's progress, so a stop doesn't send it back to cycle 1 (#139). Pygments'
     # container restarted every hour or two, and a cycle takes about two and a half, so
     # hardening restarted from scratch again and again. A step counts as done only on the
     # main revision and checks it ran on; any change since runs it again.
