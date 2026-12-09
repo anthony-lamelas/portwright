@@ -149,3 +149,11 @@ The 3.13 wording belongs to pc_re, which isodate vendors: pc_re's fix comes firs
   - (a) allow one of the two actions above, then resume with `runs-notes/launch.sh pc_re --redo harden`;
   - (b) do either by hand.
   isodate's fix waits on pc_re's.
+- **Resolved (22:51 UTC):** the user chose (a) and allowed writing the pending record. Before writing it, I re-checked the evidence:
+  - the backup still matches the lock;
+  - the only difference from the backup is `test_strengthen4.py`, with the sha256 above.
+  I wrote the record with the harness's own `JsonStore`, as ubuntu:
+  - label `strengthen`, gate_label `self_comparison`, backup `checks-before/strengthen`;
+  - `after` is `hash_tree(checks)`, taken at the time of writing;
+  - the previous `run.json` is saved in the session scratchpad.
+  The first resume, at 22:50, failed before it did anything: the container had restarted at 22:49:51, so Docker was down. I restarted Docker and resumed with `runs-notes/launch.sh pc_re --redo harden`. At startup the harness found the pending record, re-ran its own validation (`PASS self_comparison: no differences across 80682 calls to 43 APIs`) and locked the checks. Harden then restarted at cycle 1. `checks_hash` was never edited by hand, and no relock command was run. The supervisor now watches `fix:pc_re` as well; its relaunches use `control/launch.json`, which has no `--redo`.
