@@ -72,6 +72,17 @@ The earlier audit's protocol-probe failures (copying a Match, pickling a Pattern
 | plain_replay, holdout_tests, differential_py3.13, rust_mutation | not run: the port can't be built until integrity passes |
 | fuzz | PASS: no crashes in 34 targets |
 
+### pc_unicode: 4 of 9 pass
+
+| Gate | Result |
+|---|---|
+| self_comparison | PASS: no differences across 62093 calls to 43 APIs |
+| coverage | PASS: 100% |
+| canaries | PASS: 37/38 hand-written planted bugs (97%) |
+| integrity | FAIL: the same strict-PyO3 rule as pc_format |
+| plain_replay, holdout_tests, differential_py3.13, rust_mutation | not run: the port can't be built until integrity passes |
+| fuzz | PASS: no crashes in 43 targets |
+
 ## Decided by the agent
 
 - **Re-gates run with 3 GB per gate container** (`KEEP=PORTWRIGHT_GATE_MEMORY PORTWRIGHT_GATE_MEMORY=3g runs-notes/launch.sh NAME --regate`, keepalive started with the same). The gate pool is 40% of RAM (6.2 GB here) and the default gate is 6 GB, so only one gate container ran on the machine at a time: eight re-gates queued behind it with the load near 1 on 4 cores, and no agents run during a re-gate to use the other 60%. With 3 GB two gates run at once. Rejected: keeping 6 GB (re-gates were taking about 3 hours of queueing per gate round, and container restarts kept discarding them); 2 GB (three at once, but the PyO3 builds and the canary workers are more likely to hit the limit). A gate that fails with exit 137 or "Killed" is re-run at 6 GB before it counts.
@@ -80,7 +91,7 @@ The earlier audit's protocol-probe failures (copying a Match, pickling a Pattern
 
 - `uv` was only in `/root/.local/bin`, which `ubuntu` can't reach, so the dependents gate failed with `Permission denied: 'uv'`; copied to `/usr/local/bin/uv`.
 - The container restarted twice (about 01:30 and 03:55 UTC) and killed every re-gate; #260's resumable re-gate keeps each finished gate.
-- `runs/recheck-pc_re-stock` is a diagnostic copy of pc_re's run with `strict_pyo3` off, to see the gates past the strict-PyO3 integrity failure. It is not republished.
+- `runs/recheck-pc_re-stock` is a diagnostic copy of pc_re's run with `strict_pyo3` off, to see the gates past the strict-PyO3 integrity failure. It is not republished. Its re-gate stopped once at `differential_py3.13` on a harness crash (#262) and was resumed.
 
 ## What changed and why
 
