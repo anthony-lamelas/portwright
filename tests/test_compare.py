@@ -345,9 +345,10 @@ def test_other_hex_in_error_messages_is_still_compared(compare):
         session.same("f")
 
 
-def test_a_probe_difference_is_not_saved_as_a_replayable_input(compare):
+def test_a_probe_difference_is_saved_as_the_api_call_not_the_probe(compare):
     """#132: "Filter [round trip]" was saved as a regression, and its replay failed in the
-    original too, so every later strengthening looked like checks that rarely return."""
+    original too, so every later strengthening looked like checks that rarely return.
+    Since #136 the saved input is the top-level call that led to the probe."""
     session = compare(
         "class C: pass\ndef f(): return C()",
         "class C:\n    def __reduce__(self): raise TypeError('no pickling')\ndef f(): return C()",
@@ -355,7 +356,7 @@ def test_a_probe_difference_is_not_saved_as_a_replayable_input(compare):
     with pytest.raises(Divergence):
         session.same("f")
     probes = {name: entry for name, entry in session.divergences.items() if "[round trip]" in name}
-    assert probes and all("input" not in entry for entry in probes.values())
+    assert probes and all(entry["input"]["target"] == "f" for entry in probes.values())
 
 
 def test_saved_regressions_drop_probe_labels(tmp_path):

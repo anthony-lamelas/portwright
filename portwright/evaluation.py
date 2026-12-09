@@ -112,15 +112,25 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
         project.checks, project.reference, candidate, seed=seed, max_examples=max_examples, timeout=timeout,
         approved=sorted(approved), python_version=python_version, targets=targets,
     )
-    in_scope = _blocking(run.divergences, approved, wanted)
+    # Unapproved and, while work is partial, in this task's APIs. Arguments only the port
+    # couldn't build (#115) are judged with the other waiting rules below, not dropped
+    # here, so a task is still held to a name its own module is missing (#110).
+    in_scope = _blocking(run.divergences, approved, None) if wanted is None else {
+        signature: entry for signature, entry in run.divergences.items()
+        if not is_approved(signature, entry, approved) and signature_api(signature) in wanted
+    }
     # While work is partial, a difference that only ever came from a name missing in a
     # module this task doesn't own waits for the task that does (#110).
     # So does one whose every call got different inputs on each side, built by Python
-    # expressions using code that isn't ported yet or isn't right yet (#112).
+    # expressions using code that isn't ported yet or isn't right yet (#112), and one
+    # whose arguments only the port couldn't build (#115), unless the name it lacks is
+    # this task's own.
     waiting = {} if wanted is None else {
         signature: entry for signature, entry in in_scope.items()
         if not any(_owns(project.module, wanted, name) for name in entry.get("missing_from", []))
-        and (entry.get("missing_count", 0) == entry["count"] or entry.get("inputs_differ_count", 0) == entry["count"])
+        and (entry.get("argument_failed")
+             or entry.get("missing_count", 0) == entry["count"]
+             or entry.get("inputs_differ_count", 0) == entry["count"])
     }
     blocking = {signature: entry for signature, entry in in_scope.items() if signature not in waiting}
     details = {
