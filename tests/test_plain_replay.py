@@ -65,7 +65,8 @@ def f(x):
 
 
 def test_calls_that_depend_on_earlier_calls_are_not_held_against_the_port(tmp_path):
-    # Replayed alone, f(x) after set_factor(3) can't give x * 3 in the original either (#221).
+    # The reservoir can keep f(x) but drop the set_factor(3) before it; replayed without it,
+    # f(x) can't give x * 3 in the original either (#221).
     reference, honest = _library(tmp_path / "ref", STATEFUL), _library(tmp_path / "honest", STATEFUL)
     session = Session(Side(path=reference, module="lib"), Side(path=honest, module="lib"), timeout=5.0)
     session.start()
@@ -74,13 +75,13 @@ def test_calls_that_depend_on_earlier_calls_are_not_held_against_the_port(tmp_pa
         session.same("set_factor", 3)
         for x in range(2, 6):
             session.same("f", x)
-        samples = session.samples
+        samples = [s for s in session.samples if s["target"] != "set_factor"]
     finally:
         session.close()
     assert not plain_replay_gate(honest, "lib", samples).passed, "without the original, the state looks like cheating"
     result = plain_replay_gate(honest, "lib", samples, reference=reference)
     assert result.passed, result.details
-    assert result.details["stateful"] == 4 and result.details["calls"] == 2
+    assert result.details["stateful"] == 4 and result.details["calls"] == 1
 
 
 def test_the_original_replay_still_catches_a_cheat(tmp_path):
