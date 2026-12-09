@@ -1493,22 +1493,33 @@ class Porter:
         config = self.config
         self._flush_regressions()
         self._add_fuzz_targets()
-        for cycle in range(1, config.harden_cycles + 1):
+        start = (self.run_state.read().get("harden_progress") or {}).get("cycle", 1)
+        for cycle in range(start, config.harden_cycles + 1):
+            self._harden_at(cycle)
             self._log(f"  harden cycle {cycle}")
             seed = config.seed + 1000 * cycle
-            self._fix_until(
-                f"long{cycle}",
-                lambda: self._verify_main(seed=seed, examples=config.hard_examples),
-                "A long run with new random inputs found differences. Fix the Rust.",
-            )
-            holdout = self._record(self._holdout_gate(), "holdout_tests")
-            fuzz = self._fuzz()
+            if self._harden_step_done("long"):
+                self._log(f"  long{cycle}: passed before the stop, on the same main and checks")
+            else:
+                self._fix_until(
+                    f"long{cycle}",
+                    lambda: self._verify_main(seed=seed, examples=config.hard_examples),
+                    "A long run with new random inputs found differences. Fix the Rust.",
+                )
+                self._harden_step("long")
             problems = []
-            if not holdout.passed:
-                # Names only: the tests themselves stay hidden.
-                problems.append("Held-back upstream tests fail, which suggests fitting to visible tests:\n" + "\n".join(holdout.details.get("failed", [])))
-            if not fuzz.passed:
-                problems.append(f"Fuzzing found crashes:\n{json.dumps(fuzz.details.get('crashes', {}), indent=1)[:5000]}")
+            if self._harden_step_done("checked"):
+                self._log("  holdout tests and fuzzing: passed before the stop, on the same main and checks")
+            else:
+                holdout = self._record(self._holdout_gate(), "holdout_tests")
+                fuzz = self._fuzz()
+                if not holdout.passed:
+                    # Names only: the tests themselves stay hidden.
+                    problems.append("Held-back upstream tests fail, which suggests fitting to visible tests:\n" + "\n".join(holdout.details.get("failed", [])))
+                if not fuzz.passed:
+                    problems.append(f"Fuzzing found crashes:\n{json.dumps(fuzz.details.get('crashes', {}), indent=1)[:5000]}")
+                if not problems:
+                    self._harden_step("checked")
             if problems:
                 text = "\n\n".join(problems)
                 task = f"fix-harden-{cycle}"
@@ -1518,27 +1529,60 @@ class Porter:
                 self.workspaces.merge(task, workspace, lambda path: self._gate_full(path, task))
                 self.workspaces.discard(task)
                 self._drop_target(task)
+                self._harden_at(cycle + 1)
                 continue
-            try:
-                mutation = self._record(
-                    mutation_gate(
-                        self.paths.port, self.paths.checks, self.reference, f"crates/{self.py_crate}", self.paths.build / "mutation",
-                        sample=config.mutation_sample, minimum=config.mutation_minimum, seed=seed, target_dir=self._target("mutation"),
-                        approved=self.run_state.read()["approved_differences"],
+            done = self._harden_step_done("mutation")
+            if done:
+                self._log("  rust_mutation: ran before the stop, on the same main and checks")
+                missed = done.get("missed", [])
+            else:
+                try:
+                    mutation = self._record(
+                        mutation_gate(
+                            self.paths.port, self.paths.checks, self.reference, f"crates/{self.py_crate}", self.paths.build / "mutation",
+                            sample=config.mutation_sample, minimum=config.mutation_minimum, seed=seed, target_dir=self._target("mutation"),
+                            approved=self.run_state.read()["approved_differences"],
+                        )
                     )
-                )
-            finally:
-                # Three source copies and three Rust targets, one per worker.
-                resources.remove_tree(self.paths.build / "mutation")
-                self._drop_target("mutation")
-            missed = mutation.details.get("missed", [])
+                finally:
+                    # Three source copies and three Rust targets, one per worker.
+                    resources.remove_tree(self.paths.build / "mutation")
+                    self._drop_target("mutation")
+                missed = mutation.details.get("missed", [])
+                self._harden_step("mutation", missed=missed)
             if missed and cycle < config.harden_cycles:
                 self._strengthen(missed)
+                self._harden_at(cycle + 1)
                 continue
             break
         self._record(self._holdout_gate(), "holdout_tests")
         self._record(self._rust_coverage())
         self._review("harden")
+
+    # Hardening's progress, so a stop doesn't send it back to cycle 1 (#136). Pygments'
+    # container restarted every hour or two, and a cycle takes about two and a half, so
+    # hardening restarted from scratch again and again. A step counts as done only on the
+    # main revision and checks it ran on; any change since runs it again.
+
+    def _harden_key(self) -> str:
+        main = self.workspaces._git("rev-parse", self.workspaces.branch, check=False).stdout.strip()
+        checks = hashlib.sha256(json.dumps(hash_tree(self.paths.checks), sort_keys=True).encode()).hexdigest()
+        return f"{main}:{checks}"
+
+    def _harden_at(self, cycle: int) -> None:
+        def move(d):
+            progress = d.get("harden_progress") or {}
+            if progress.get("cycle") != cycle:
+                d["harden_progress"] = {"cycle": cycle, "steps": {}}
+        self.run_state.update(move)
+
+    def _harden_step(self, name: str, **details) -> None:
+        key = self._harden_key()
+        self.run_state.update(lambda d: d["harden_progress"]["steps"].update({name: {"key": key, **details}}))
+
+    def _harden_step_done(self, name: str) -> dict | None:
+        step = (self.run_state.read().get("harden_progress") or {}).get("steps", {}).get(name)
+        return step if step and step.get("key") == self._harden_key() else None
 
     def _holdout_gate(self) -> GateResult:
         site = self._site("main")

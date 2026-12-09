@@ -480,3 +480,64 @@ def test_a_resumed_run_puts_back_checks_a_stop_left_half_changed(tmp_path):
     (before / "test_a.py").write_text("def test_a(): assert 2\n")
     Porter._undo_interrupted_check_change(stub)
     assert (checks / "test_a.py").read_text() == "def test_a(): assert 1\n"
+
+
+def test_hardening_resumes_where_a_stop_left_it(tmp_path, monkeypatch):
+    """#136: each container restart sent pygments' hardening back to cycle 1, and a
+    restart came every hour or two while a cycle takes about two and a half."""
+    import portwright.orchestrator as orchestrator
+    from portwright.state import JsonStore
+
+    checks = tmp_path / "checks"
+    checks.mkdir()
+    (checks / "test_a.py").write_text("def test_a(): pass\n")
+    calls = []
+    passed = SimpleNamespace(passed=True, details={})
+
+    class Stop(Exception):
+        pass
+
+    stop_at = {"mutation": 2}
+    runs = {"mutation": 0}
+
+    def mutation(*args, **kwargs):
+        runs["mutation"] += 1
+        cycle = runs["mutation"]
+        calls.append(f"mutation{cycle}")
+        if stop_at.get("mutation") == cycle:
+            raise Stop()
+        return SimpleNamespace(passed=True, details={"missed": [{"mutant": cycle}]})
+
+    monkeypatch.setattr(orchestrator, "mutation_gate", mutation)
+    monkeypatch.setattr(orchestrator.resources, "remove_tree", lambda *_: None)
+    main = {"rev": "abc"}
+    stub = SimpleNamespace(
+        config=SimpleNamespace(harden_cycles=3, seed=0, hard_examples=10, mutation_sample=5, mutation_minimum=0.6),
+        paths=SimpleNamespace(checks=checks, build=tmp_path / "build", port=tmp_path / "port"),
+        run_state=JsonStore(tmp_path / "run.json", {"approved_differences": []}),
+        workspaces=SimpleNamespace(branch="main", _git=lambda *a, **k: SimpleNamespace(stdout=main["rev"])),
+        reference={}, py_crate="py", _log=lambda _: None,
+        _flush_regressions=lambda: None, _add_fuzz_targets=lambda: None,
+        _fix_until=lambda name, *_: calls.append(name), _verify_main=lambda **_: passed,
+        _record=lambda result, *_: result, _holdout_gate=lambda: calls.append("holdout") or passed,
+        _fuzz=lambda: calls.append("fuzz") or passed, _target=lambda name: tmp_path / name,
+        _drop_target=lambda *_: None, _strengthen=lambda missed: calls.append("strengthen"),
+        _rust_coverage=lambda: passed, _review=lambda *_: calls.append("review"),
+    )
+    for name in ("_harden_key", "_harden_at", "_harden_step", "_harden_step_done"):
+        setattr(stub, name, getattr(Porter, name).__get__(stub))
+    with pytest.raises(Stop):
+        Porter._phase_harden(stub)
+    assert calls == ["long1", "holdout", "fuzz", "mutation1", "strengthen", "long2", "holdout", "fuzz", "mutation2"]
+
+    calls.clear()
+    stop_at.clear()
+    Porter._phase_harden(stub)  # resumed: cycle 1 and cycle 2's passed steps are not run again
+    assert calls[:2] == ["mutation3", "strengthen"], calls
+    assert calls[2:6] == ["long3", "holdout", "fuzz", "mutation4"], calls
+
+    # A step that passed on another main revision runs again.
+    stub.run_state.update(lambda d: d.update(harden_progress={"cycle": 2, "steps": {"long": {"key": "old:x"}}}))
+    calls.clear()
+    Porter._phase_harden(stub)
+    assert calls[0] == "long2"
