@@ -182,3 +182,13 @@ The #139 regate removed the `convertFile` differences, but ext_extra was rejecte
 - Still to watch: whether all of these can be fixed in the port. Pickling Rust-backed processors and making `LegacyTestMeta`'s generated tests real Python functions may be hard. If ext_extra blocks on them a third time, they are crucial items (different results on ordinary input), held for the user at the end.
 
 - 15:43 UTC: the full harness suite passed with the #139 and #140 fixes (511 passed, 4 xfailed, 2h49m). Ran `as-porter .venv/bin/python -m portwright.cli retry --run-dir runs/markdown --task ext_extra --reason "Harness bug #140: …"` and relaunched the run without `--redo`. Rejected alternative: unfreezing or approving core_markdown's deferred differences by hand. They come from a preview gap, not from a harmless difference, so the agents should get a fair chance to fix them first.
+
+## §20 ext_extra blocked a third time: harness bug #141 (18:33 UTC)
+
+After the #140 retry, gates went from 25 kinds of difference down to 2, then up to about 170. In those, the original (reference) "raised" on plain calls: `FootnoteExtension()`, `parse_hl_lines`, `test_tools.TestCase()` and `markdown(..., extensions=['markdown.extensions.extra'])`. The port returned on all of them. The three debugger sessions couldn't reproduce this, and the preview showed no differences. Called directly, the reference answers each of these normally.
+
+Cause: when one comparison worker crashed, only that worker restarted. The checks' load-time setup was lost on that side only. That setup includes the entry-point folder on `sys.path`, which `extra` needs, plus class-level dicts and caches. Fixed in portwright/compare/session.py (#141) with a test, after the full harness suite passed. Plan: `retry` ext_extra with that reason, then relaunch without `--redo`.
+
+Rejected alternatives:
+- Approving the differences: they're not harmless, and they aren't differences in the port.
+- Holding ext_extra as a crucial item: this isn't pickle, LegacyTestMeta or build_extension behavior. It's a comparison artifact.

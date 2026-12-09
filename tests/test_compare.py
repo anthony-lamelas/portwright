@@ -294,3 +294,23 @@ def test_long_expressions_keep_distinct_signatures():
     assert len(probe_label([first])) < 120
     assert probe_label([]) == ""
     assert probe_label(["lambda s:\n  s"]) == " <lambda s: s>"
+
+
+@pytest.mark.parametrize("dies", ["reference", "candidate"])
+def test_after_one_worker_dies_both_restart_and_the_checks_setup_is_replayed(compare, dies):
+    # markdown's checks put an entry-point folder on sys.path as they loaded. When one
+    # worker crashed, only it restarted: from then on the original "raised" on plain
+    # calls the port answered, and ext_extra was rejected three times (#141).
+    def body(side):
+        crash = "os._exit(1)" if side == dies else "return 0"
+        return f"import os\nSTATE = []\ndef setup(x): STATE.append(x)\ndef read(): return list(STATE)\ndef crash():\n    {crash}"
+    session = compare(body("reference"), body("candidate"))
+    session.recording_setup = True
+    session.same("setup", 1)
+    session.recording_setup = False
+    session.same("setup", 2)  # a test's own call: not replayed
+    try:
+        session.same("crash")
+    except Divergence:
+        pass  # a port crash is a difference; an original crash has nothing to compare
+    assert [item["v"] for item in session.same("read")["v"]] == ["1"]

@@ -40,6 +40,12 @@ def pytest_configure(config) -> None:
     # The public names are compared once per run, whatever the checks call (#93), and
     # first, so their differences lead the list agents see.
     _surface_problems[:] = active.check_surface()
+    # What the checks call while they load is their setup, replayed after a restart (#141).
+    active.recording_setup = True
+
+
+def pytest_collection_finish(session) -> None:
+    session_module.current().recording_setup = False
 
 
 def pytest_runtest_logreport(report) -> None:

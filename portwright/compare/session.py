@@ -362,6 +362,11 @@ class Session:
         self.samples: list[dict] = []
         self._seen_calls = 0
         self._sampler = random.Random(0)
+        # Top-level calls the checks make while they load (markdown's put an entry-point
+        # folder on sys.path). They are replayed on both sides whenever the workers
+        # restart, so a restart doesn't drop state the checks set up once (#141).
+        self.recording_setup = False
+        self._setup: list[tuple[dict, dict]] = []
 
     def start(self) -> None:
         self.reference.start()
@@ -400,13 +405,36 @@ class Session:
         message["kwargs"] = dict(zip(kwargs, self._encode(kwargs.values(), index)))
         return message
 
+    def _in_step(self) -> None:
+        """Restart both workers if either died, then replay the checks' setup on both.
+
+        A worker that crashed or hung restarts fresh, but the other kept its state: what
+        the setup put on sys.path, class-level dicts earlier calls changed, caches. Every
+        later call then compared two processes in different states, and the original
+        "raised" on calls as plain as ``FootnoteExtension()`` (#141).
+        """
+        workers = (self.reference, self.candidate)
+        if all(w.process is not None and w.process.poll() is None for w in workers):
+            return
+        for worker in workers:
+            worker.close()
+        for left, right in self._setup:
+            self.reference.request(left)
+            self.candidate.request(right)
+
     def _call(self, api, base, handles, args, kwargs, *, probe=False, replay=None):
         if not probe and base.get("op") == "call" and handles == (None, None):
             replay = (api, args, kwargs)  # only a top-level call can be replayed on its own
+        self._in_step()
         reference_generation = self.reference.generation
         candidate_generation = self.candidate.generation
-        left = self.reference.request(self._build(base, handles, 0, args, kwargs))
-        right = self.candidate.request(self._build(base, handles, 1, args, kwargs))
+        left_message = self._build(base, handles, 0, args, kwargs)
+        right_message = self._build(base, handles, 1, args, kwargs)
+        left = self.reference.request(left_message)
+        right = self.candidate.request(right_message)
+        if self.recording_setup and not probe and handles == (None, None) \
+                and left.get("kind") not in ("crashed", "timeout") and right.get("kind") not in ("crashed", "timeout"):
+            self._setup.append((left_message, right_message))
         if not probe:
             # Probes stay out of the stats: an original that can't be pickled would
             # otherwise count as an API that rarely returns.
