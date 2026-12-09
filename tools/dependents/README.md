@@ -12,6 +12,8 @@ python tools/dependents/run.py --lib parse --lock          # regenerate the lock
 
 It needs git, uv, network access to PyPI and GitHub, and Docker with the toolchain image to build the wheel. Dependents' tests run on the host, unsandboxed, so list only projects whose tests you would run anyway. Before running a port's tests, it checks which installed distribution provides the import name, so a run can't silently test the original twice.
 
+A library that is also in the standard library under another name, as tomli is `tomllib`, can set `"module_aliases": {"tomllib": "tomli"}` in its config. Dependents import the standard-library name on newer Pythons, so each venv (original and port alike) binds that name to the installed library at startup.
+
 ## parse (2026-11-27): 16 tests flagged, two causes
 
 Report: [`reports/parse.md`](reports/parse.md). Dependents: **parse_type 0.6.6**, a set of extensions built on parse (331 of 334 tests pass with the original), and **pytest-bdd 9.0.1**, whose step parsers use parse and parse_type (145 of 146 pass with the original). Both original runs agreed on every test, so no flaky tests had to be set aside.
@@ -25,3 +27,7 @@ Report: [`reports/parse.md`](reports/parse.md). Dependents: **parse_type 0.6.6**
 - No gate subclasses a public class. The differential calls `Parser(...)` and its methods directly, and the upstream tests never subclass it. A generic probe would have caught cause 2: for each public class, compare a subclass whose `__init__` takes an extra keyword argument, and one that changes the arguments before calling `super().__init__`.
 
 **Fixed (2026-11-27).** Both causes are fixed by hand in `ports/parse` (see its `CONFORMANCE.md`), and the main gates pass on the result. A rerun flags nothing: [`reports/parse-after-fix.md`](reports/parse-after-fix.md). The two gate checks above are still not built.
+
+## tomli (2026-12-09): nothing flagged
+
+Report: [`reports/tomli.md`](reports/tomli.md). Dependents: **tomli-w 1.2.0**, whose tests round-trip the TOML compliance suite through the parser (269 of 271 pass with the original, 2 skipped), and **validate-pyproject 0.27**, which reads pyproject.toml files (615 of 625 pass with the original). Both import `tomllib` on Python 3.11+, so the config aliases `tomllib` to `tomli` (harness issue #200). Both original runs agreed on every test, and the port matched them on all 896: the 10 validate-pyproject failures fail with the original too (`test_parser_is_tomllib` checks that the parser *is* `tomllib`; the rest are repo-review tests whose optional dependency isn't installed).

@@ -190,3 +190,32 @@ def test_the_guard_lets_python_3_13_import_frozen_standard_modules():
         )
         assert done.returncode == 0, done.stderr[-2000:]
         assert done.stdout.split() == ["refused", "refused"], (python, done.stdout)
+
+
+@pytest.mark.parametrize("python", ["python3.12", "python3.13"])
+def test_the_guard_lets_the_interpreter_load_its_own_frozen_modules(python, tmp_path):
+    """#202: Python 3.13 unmarshals frozen stdlib modules such as importlib.machinery at
+    import, and the guard refused that, so no port could load on 3.13. Unmarshalling
+    anything else is still refused."""
+    import subprocess
+
+    if shutil.which(python) is None:
+        pytest.skip(f"{python} isn't installed")
+    script = textwrap.dedent(f'''
+        import sys
+        sys.path.insert(0, {str(REPO)!r})
+        from portwright.compare.worker import install_guard
+        allow, violations = install_guard({str(tmp_path)!r})
+        for name in [m for m in sys.modules if m in ("importlib.machinery", "importlib.util")]:
+            del sys.modules[name]
+        import importlib.machinery, importlib.util
+        import marshal
+        try:
+            marshal.loads(marshal.dumps(1))
+        except PermissionError:
+            print("refused")
+        print(violations())
+    ''')
+    done = subprocess.run([python, "-I", "-c", script], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == ["refused", "['unmarshals a code object outside the import system']"]

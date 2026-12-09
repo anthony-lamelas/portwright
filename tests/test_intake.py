@@ -263,3 +263,13 @@ def test_extract_api_follows_a_package_that_rebinds_a_submodule_name(tmp_path):
     assert not any(name.startswith("parser.isoparser.isoparser") for name in api), api
     assert "parser.isoparser.stray" not in api
     assert not any(name.startswith("parser.other.") for name in api), api
+
+
+def test_an_spdx_header_file_counts_only_if_every_id_is_allowed():
+    """#201: tomli ships LICENSE-HEADER, the SPDX header its source files carry."""
+    header = "SPDX-License-Identifier: MIT\nSPDX-FileCopyrightText: 2021 Taneli Hukkinen\nLicensed to PSF under a Contributor Agreement.\n"
+    assert is_permissive(header)
+    assert is_permissive("SPDX-License-Identifier: (MIT OR Apache-2.0)\n")
+    assert not is_permissive("SPDX-License-Identifier: MIT OR GPL-2.0-only\n")
+    assert not is_permissive("SPDX-License-Identifier: LicenseRef-Proprietary\n")
+    assert not is_permissive("SPDX-FileCopyrightText: 2021 Someone\n")
