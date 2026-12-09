@@ -613,3 +613,10 @@ the patch are removed, because the last attempt merged.
 - The harness has no option for the fuzz gate's budget (`fuzz_seconds` is fixed at 120 in config).
   libFuzzer picks a new random seed each run, so I also ran the fuzz gate's code by hand at 600 s per
   target (seeds independent of the gate's run): no crashes in all 9 targets, 600 s each.
+
+## Dec 9: harness bug #280 during `--redo harden`
+
+- At 03:26 UTC main_differential went from no differences to 440 kinds. 413 were `tz.tzoffset` calls whose hardened check argument builds a zone folder with `tempfile.mkdtemp()`.
+- On the port's side every one ended `bad_argument`, because the port's container is read-only with no writable `/tmp`. Outside the harness, port and original both return `T_a,T_late`. Debugger session 92 timed out after 2 hours on it.
+- Paused the run at 06:00, fixed as #280 (tmpfs `/tmp` in the port's container, with a test), pushed e9968eb, and resumed with the recorded command (no `--redo`, so harden continues where it was).
+- Still open for the agents: 25 `zoneinfo.ZoneInfoFile` differences on hand-built tar files (CPython raises RecursionError after ~330 chained headers) and 2 `_tzdata_impl._load_tzdata`. If the RecursionError ones end up held, they are a host artifact (they depend on the recursion limit) and fit the harmless rule. `_load_tzdata('UTC')` failing would not, and would be held for the user.
