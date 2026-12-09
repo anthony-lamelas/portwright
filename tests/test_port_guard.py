@@ -143,6 +143,25 @@ def test_the_ports_container_holds_neither_the_original_nor_the_checks(where):
     assert not run.divergences, json.dumps(run.divergences)[:2000] + run.output[-2000:]
 
 
+@pytest.mark.skipif(not image_available() or not isolation.enabled(), reason="needs the toolchain image")
+def test_check_arguments_may_use_a_temporary_folder_in_the_ports_container(where):
+    """dateutil's hardened checks build zone folders with tempfile.mkdtemp() in an argument.
+
+    The port's container has a read-only filesystem. With no writable /tmp, every such
+    argument failed on the port's side only, 413 kinds of difference with no port bug.
+    """
+    reference, port, checks = _setup(where, "tmpdir", ORIGINAL)
+    (checks / "test_toy.py").write_text(CHECKS + '''
+
+def test_tmp():
+    same("f", PythonExpression(
+        "(lambda t, os: (os.rmdir(t), len(os.path.basename(t)) > 0)[1])"
+        "(__import__('tempfile').mkdtemp(), __import__('os'))"))
+'''.replace("from portwright.compare import same", "from portwright.compare import PythonExpression, same"))
+    run = run_checks(checks, reference, port, max_examples=5, seed=1)
+    assert not run.divergences and run.exit_status == 0, json.dumps(run.divergences)[:1500] + run.output[-1500:]
+
+
 def test_check_expressions_may_run_their_own_code(where):
     """isodate's checks probe with exec inside an expression; that's the checks' code."""
     reference, port, checks = _setup(where, "check-exec", ORIGINAL)

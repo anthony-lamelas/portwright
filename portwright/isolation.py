@@ -36,6 +36,7 @@ TIMEOUT_EXIT = 124  # coreutils timeout
 
 # The port's container: what its workers may use, and where the comparison finds them.
 PORT_MEMORY_MB = 2048
+PORT_TMP_MB = 256
 PORT_SOCKET_DIR = "/portwright-port"
 PORT_SOCKET = f"{PORT_SOCKET_DIR}/workers.sock"
 COMPARE_DIR = REPO_ROOT / "portwright" / "compare"
@@ -69,6 +70,9 @@ class PortHost:
         return [
             "docker", "run", "-d", "--rm", "--name", name, "--label", "portwright.gate=1",
             "--network", "none", "--read-only", "--memory", memory, "--memory-swap", memory,
+            # A writable /tmp, emptied with the container: checks' arguments make temporary
+            # folders (dateutil's zone-folder checks), and the original's side has one (#280).
+            "--tmpfs", f"/tmp:rw,nosuid,nodev,size={PORT_TMP_MB}m",
             "--pids-limit", "512", "--cap-drop", "ALL",
             "--user", f"{os.getuid()}:{os.getgid()}", "-w", "/",
             *env,
