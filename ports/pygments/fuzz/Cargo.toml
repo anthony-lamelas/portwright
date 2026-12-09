@@ -1,0 +1,65 @@
+[package]
+name = "pygments-port-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
+pygments-port-core = { path = "../crates/pygments-port-core" }
+
+[workspace]
+
+[[bin]]
+name = "text_util"
+path = "fuzz_targets/text_util.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "regexopt"
+path = "fuzz_targets/regexopt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "modeline"
+path = "fuzz_targets/modeline.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lexer_base"
+path = "fuzz_targets/lexer_base.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "style"
+path = "fuzz_targets/style.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decompress"
+path = "fuzz_targets/decompress.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "compress"
+path = "fuzz_targets/compress.rs"
+test = false
+doc = false
+bench = false
+

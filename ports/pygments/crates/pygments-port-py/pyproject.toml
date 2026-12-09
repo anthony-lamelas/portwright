@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "pygments-rust-port"
+version = "0.1.0"
+requires-python = ">=3.12"
+description = "Experimental, unofficial Rust port of pygments."
+
+[tool.maturin]
+python-source = "python"
+module-name = "pygments"

@@ -1,0 +1,43 @@
+//! Generated tables of `pygments.unistring` (Unicode 11.0.0), one UTF-32LE blob each.
+
+/// Table names and blobs in the original's order.
+pub const TABLES: &[(&str, &[u8])] = &[
+    ("Cc", include_bytes!("../data/unistring/Cc.bin")),
+    ("Cf", include_bytes!("../data/unistring/Cf.bin")),
+    ("Cn", include_bytes!("../data/unistring/Cn.bin")),
+    ("Co", include_bytes!("../data/unistring/Co.bin")),
+    ("Cs", include_bytes!("../data/unistring/Cs.bin")),
+    ("Ll", include_bytes!("../data/unistring/Ll.bin")),
+    ("Lm", include_bytes!("../data/unistring/Lm.bin")),
+    ("Lo", include_bytes!("../data/unistring/Lo.bin")),
+    ("Lt", include_bytes!("../data/unistring/Lt.bin")),
+    ("Lu", include_bytes!("../data/unistring/Lu.bin")),
+    ("Mc", include_bytes!("../data/unistring/Mc.bin")),
+    ("Me", include_bytes!("../data/unistring/Me.bin")),
+    ("Mn", include_bytes!("../data/unistring/Mn.bin")),
+    ("Nd", include_bytes!("../data/unistring/Nd.bin")),
+    ("Nl", include_bytes!("../data/unistring/Nl.bin")),
+    ("No", include_bytes!("../data/unistring/No.bin")),
+    ("Pc", include_bytes!("../data/unistring/Pc.bin")),
+    ("Pd", include_bytes!("../data/unistring/Pd.bin")),
+    ("Pe", include_bytes!("../data/unistring/Pe.bin")),
+    ("Pf", include_bytes!("../data/unistring/Pf.bin")),
+    ("Pi", include_bytes!("../data/unistring/Pi.bin")),
+    ("Po", include_bytes!("../data/unistring/Po.bin")),
+    ("Ps", include_bytes!("../data/unistring/Ps.bin")),
+    ("Sc", include_bytes!("../data/unistring/Sc.bin")),
+    ("Sk", include_bytes!("../data/unistring/Sk.bin")),
+    ("Sm", include_bytes!("../data/unistring/Sm.bin")),
+    ("So", include_bytes!("../data/unistring/So.bin")),
+    ("Zl", include_bytes!("../data/unistring/Zl.bin")),
+    ("Zp", include_bytes!("../data/unistring/Zp.bin")),
+    ("Zs", include_bytes!("../data/unistring/Zs.bin")),
+    (
+        "xid_continue",
+        include_bytes!("../data/unistring/xid_continue.bin"),
+    ),
+    (
+        "xid_start",
+        include_bytes!("../data/unistring/xid_start.bin"),
+    ),
+];

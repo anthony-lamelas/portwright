@@ -1,0 +1,17 @@
+[package]
+name = "pygments-port-py"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Python bindings for the experimental, unofficial Rust port of pygments."
+
+[lib]
+name = "pygments"
+crate-type = ["cdylib"]
+
+[dependencies]
+pygments-port-core = { path = "../pygments-port-core" }
+pyo3 = { version = "0.29", features = ["extension-module"] }
+num-bigint = "0.4"
+pc-re-port-core = { path = "../../vendor/pc_re" }
