@@ -236,6 +236,8 @@ class Porter:
                 self._save_carry(ran_out.group(1), kept.stdout.strip(),
                                  "Before the run stopped, this attempt was rejected: " + stopped[len(ran_out.group(0)):][:3000])
         self.run_state.update(lambda d: d.update(phases_done=[p for p in d["phases_done"] if p not in later], stopped=None))
+        if "harden" in later:  # a redone hardening starts again from its first cycle (#263)
+            self.run_state.update(lambda d: d.pop("harden_progress", None))
         self._log(f"redo from {phase}, by request")
 
     def _coverage_hints(self) -> str:
@@ -1549,19 +1551,58 @@ class Porter:
         shared = {f"fuzz/{key}": value for key, value in hash_tree(self.paths.port / "fuzz").items() if key.split("/")[0] in ("fuzz_targets", "Cargo.toml")}
         self.run_state.update(lambda d: d["shared"].update(shared))
 
+    def _harden_basis(self) -> dict:
+        state = self.run_state.read()
+        return {"head": self.workspaces.head(), "checks": state.get("checks_hash"), "approved": state.get("approved_differences")}
+
+    def _harden_step(self, cycle, name: str, run, label: str | None = None):
+        """Run one step of hardening, or reuse its result from before a restart (#263).
+
+        A result is kept with its cycle and the port's commit, checks and approvals, and
+        reused only while all of them are unchanged. Hardening re-ran from cycle 1 after
+        every container restart, so a long cycle (fuzzing alone can take over an hour)
+        could never finish when restarts came every few hours."""
+        progress = self.run_state.read().get("harden_progress") or {}
+        kept = progress.get("steps", {}).get(name)
+        if kept is not None and progress.get("cycle") == cycle and progress.get("basis") == self._harden_basis():
+            self._log(f"  {name}: kept from before the restart")
+            return self._record(GateResult(**kept), label) if isinstance(kept, dict) else kept
+        result = run()
+        basis = self._harden_basis()  # a fix merged during the step moves main
+
+        def save(data: dict) -> None:
+            saved = data.get("harden_progress") or {}
+            if saved.get("cycle") != cycle or saved.get("basis") != basis:
+                saved = {"cycle": cycle, "basis": basis, "steps": {}}
+            saved["steps"][name] = result.to_dict() if isinstance(result, GateResult) else True
+            data["harden_progress"] = saved
+
+        self.run_state.update(save)
+        return result
+
+    def _start_harden_cycle(self, cycle) -> None:
+        """Note the cycle hardening is in; steps kept for another cycle no longer count."""
+        def start(data: dict) -> None:
+            if (data.get("harden_progress") or {}).get("cycle") != cycle:
+                data["harden_progress"] = {"cycle": cycle, "basis": None, "steps": {}}
+        self.run_state.update(start)
+
     def _phase_harden(self) -> None:
         config = self.config
         self._add_fuzz_targets()
-        for cycle in range(1, config.harden_cycles + 1):
+        first = (self.run_state.read().get("harden_progress") or {}).get("cycle", 1)
+        cycles = range(first, config.harden_cycles + 1) if isinstance(first, int) else range(0)
+        for cycle in cycles:
             self._log(f"  harden cycle {cycle}")
+            self._start_harden_cycle(cycle)
             seed = config.seed + 1000 * cycle
-            self._fix_until(
+            self._harden_step(cycle, "long", lambda: self._fix_until(
                 f"long{cycle}",
                 lambda: self._verify_main(seed=seed, examples=config.hard_examples),
                 "A long run with new random inputs found differences. Fix the Rust.",
-            )
-            holdout = self._record(self._holdout_gate(), "holdout_tests")
-            fuzz = self._fuzz()
+            ))
+            holdout = self._harden_step(cycle, "holdout", lambda: self._record(self._holdout_gate(), "holdout_tests"), "holdout_tests")
+            fuzz = self._harden_step(cycle, "fuzz", self._fuzz)
             problems = []
             if not holdout.passed:
                 # Names only: the tests themselves stay hidden.
@@ -1578,26 +1619,32 @@ class Porter:
                 self.workspaces.discard(task)
                 self._drop_target(task)
                 continue
-            try:
-                mutation = self._record(
-                    mutation_gate(
-                        self.paths.port, self.paths.checks, self.reference, f"crates/{self.py_crate}", self.paths.build / "mutation",
-                        sample=config.mutation_sample, minimum=config.mutation_minimum, seed=seed, target_dir=self._target("mutation"),
-                        approved=self.run_state.read()["approved_differences"],
+
+            def mutate(seed=seed) -> GateResult:
+                try:
+                    return self._record(
+                        mutation_gate(
+                            self.paths.port, self.paths.checks, self.reference, f"crates/{self.py_crate}", self.paths.build / "mutation",
+                            sample=config.mutation_sample, minimum=config.mutation_minimum, seed=seed, target_dir=self._target("mutation"),
+                            approved=self.run_state.read()["approved_differences"],
+                        )
                     )
-                )
-            finally:
-                # Three source copies and three Rust targets, one per worker.
-                resources.remove_tree(self.paths.build / "mutation")
-                self._drop_target("mutation")
+                finally:
+                    # Three source copies and three Rust targets, one per worker.
+                    resources.remove_tree(self.paths.build / "mutation")
+                    self._drop_target("mutation")
+
+            mutation = self._harden_step(cycle, "mutation", mutate)
             missed = mutation.details.get("missed", [])
             if missed and cycle < config.harden_cycles:
                 self._strengthen(missed)
                 continue
             break
-        self._record(self._holdout_gate(), "holdout_tests")
-        self._record(self._rust_coverage())
+        self._start_harden_cycle("after")
+        self._harden_step("after", "holdout", lambda: self._record(self._holdout_gate(), "holdout_tests"), "holdout_tests")
+        self._harden_step("after", "coverage", lambda: self._record(self._rust_coverage()))
         self._review("harden")
+        self.run_state.update(lambda d: d.pop("harden_progress", None))
 
     def _holdout_gate(self) -> GateResult:
         site = self._site("main")

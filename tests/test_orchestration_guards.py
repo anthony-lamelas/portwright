@@ -187,3 +187,80 @@ def test_a_run_refuses_to_start_as_root(monkeypatch):
     with pytest.raises(SystemExit) as stopped:
         cli.command_run(None)
     assert "can't run as root" in str(stopped.value)
+
+
+# ------------------------------------------------------------- hardening resumes (#263)
+
+
+class Restart(Exception):
+    pass
+
+
+def hardening(tmp_path, monkeypatch, head="aaa"):
+    porter = make_porter(tmp_path, harden_cycles=2)
+    porter.workspaces = SimpleNamespace(head=lambda: porter.head)
+    porter.head = head
+    ran = []
+    porter._add_fuzz_targets = lambda: None
+    porter._fix_until = lambda name, check, intro: ran.append(name)
+    porter._holdout_gate = lambda: ran.append("holdout") or GateResult("holdout_tests", True, "ok", {})
+    porter.fail_fuzz = False
+
+    def fuzz():
+        ran.append("fuzz")
+        if porter.fail_fuzz:
+            raise Restart()
+        return GateResult("fuzz", True, "ok", {})
+    porter._fuzz = fuzz
+    porter._drop_target = lambda name: None
+    porter._rust_coverage = lambda: ran.append("coverage") or GateResult("rust_coverage", True, "ok", {})
+    porter._review = lambda label: ran.append("review")
+    porter._strengthen = lambda missed: ran.append("strengthen")
+    monkeypatch.setattr(orchestrator, "mutation_gate", lambda *a, **k: ran.append("mutation") or GateResult("mutation", True, "ok", {"missed": []}))
+    monkeypatch.setattr(orchestrator.resources, "remove_tree", lambda path: None)
+    return porter, ran
+
+
+def test_hardening_goes_on_from_the_step_a_restart_interrupted(tmp_path, monkeypatch):
+    porter, ran = hardening(tmp_path, monkeypatch)
+    porter.fail_fuzz = True
+    with pytest.raises(Restart):
+        porter._phase_harden()
+    assert ran == ["long1", "holdout", "fuzz"]
+    ran.clear()
+    porter.fail_fuzz = False
+    porter._phase_harden()
+    assert ran == ["fuzz", "mutation", "holdout", "coverage", "review"]
+    assert porter.run_state.read()["gates"]["holdout_tests"]["passed"]
+    assert "harden_progress" not in porter.run_state.read()
+
+
+def test_hardening_redoes_steps_once_main_has_moved(tmp_path, monkeypatch):
+    porter, ran = hardening(tmp_path, monkeypatch)
+    porter.fail_fuzz = True
+    with pytest.raises(Restart):
+        porter._phase_harden()
+    ran.clear()
+    porter.head, porter.fail_fuzz = "bbb", False
+    porter._phase_harden()
+    assert ran[:3] == ["long1", "holdout", "fuzz"]
+
+
+def test_a_later_cycle_doesnt_reuse_an_earlier_cycles_steps(tmp_path, monkeypatch):
+    porter, ran = hardening(tmp_path, monkeypatch)
+    missed = iter([[{"mutant": "x"}], []])
+    monkeypatch.setattr(orchestrator, "mutation_gate", lambda *a, **k: ran.append("mutation") or GateResult("mutation", True, "ok", {"missed": next(missed)}))
+    porter._phase_harden()
+    assert ran == ["long1", "holdout", "fuzz", "mutation", "strengthen", "long2", "holdout", "fuzz", "mutation",
+                   "holdout", "coverage", "review"]
+
+
+def test_hardening_interrupted_after_its_cycles_skips_them(tmp_path, monkeypatch):
+    porter, ran = hardening(tmp_path, monkeypatch)
+    porter._review = lambda label: (_ for _ in ()).throw(Restart())
+    with pytest.raises(Restart):
+        porter._phase_harden()
+    ran.clear()
+    porter._review = lambda label: ran.append("review")
+    porter._phase_harden()
+    assert ran == ["review"]
