@@ -266,6 +266,10 @@ def canon(value, handles, depth=0, seen=()):
         return {"t": "timedelta", "v": [value.days, value.seconds, value.microseconds]}
     if kind is type:
         return {"t": "class", "v": _class_name(value)}
+    if isinstance(value, types.ModuleType):
+        # A module's repr names the file it was loaded from, which is wherever the
+        # original was checked out; a compiled port's submodule has none (dateutil, #113).
+        return {"t": "module", "v": _safe(lambda m: m.__name__, value), "handle": handles.add(value)}
     if isinstance(value, BaseException):
         return {"t": "exception", "v": _describe_exception(value, depth, seen)}
     if _is_iterator(value):
@@ -517,8 +521,16 @@ def run_request(request, module, handles):
     occurrence is recorded (filter "always"), so a warning Python would show once per
     place in the code is compared on every call, on both sides alike.
     """
-    args = [decode(item, handles) for item in request.get("args", [])]
-    kwargs = {key: decode(item, handles) for key, item in request.get("kwargs", {}).items()}
+    try:
+        args = [decode(item, handles) for item in request.get("args", [])]
+        kwargs = {key: decode(item, handles) for key, item in request.get("kwargs", {}).items()}
+    except BaseException as exc:
+        # A check's argument expression failed here, before the target was reached:
+        # dateutil's tz checks build tzinfo arguments with gettz, which a later task
+        # ports. The worker used to die on it, and the call counted as a crash of
+        # the API being called (#115).
+        return {**_describe_exception(exc), "kind": "bad_argument", "args_after": [], "kwargs_after": {},
+                "stdout": "", "warnings": []}
     captured = io.StringIO()
     outcome = {}
     with contextlib.redirect_stdout(captured), warnings.catch_warnings(record=True) as caught:
@@ -696,6 +708,28 @@ def install_guard(site):
             frame = frame.f_back
         return False
 
+    def loading_frozen_module():
+        # Python 3.13 audits the unmarshalling of a frozen standard-library module, such
+        # as importlib.machinery: FrozenImporter.exec_module calls
+        # _call_with_frames_removed(_imp.get_frozen_object, name). Without the data
+        # argument that only loads code built into the interpreter.
+        import _imp
+
+        frame = getframe(2)
+        for _ in range(4):
+            if frame is None:
+                return False
+            code = frame.f_code
+            if code.co_filename == "<frozen importlib._bootstrap>" and code.co_name == "_call_with_frames_removed":
+                local = frame.f_locals
+                caller = frame.f_back
+                return (local.get("f") is _imp.get_frozen_object and len(local.get("args", ())) == 1
+                        and not local.get("kwds") and caller is not None
+                        and caller.f_code.co_filename == "<frozen importlib._bootstrap>"
+                        and caller.f_code.co_name == "exec_module")
+            frame = frame.f_back
+        return False
+
     def problem(event, args):
         if event == "compile":
             source, filename = args[0], args[1]
@@ -710,7 +744,7 @@ def install_guard(site):
                 return None
             return f"compiles Python source ({filename!r}) that isn't a file of the port or the standard library"
         if event in ("marshal.loads", "marshal.load"):
-            return None if loading_from_roots() else "unmarshals a code object outside the import system"
+            return None if loading_from_roots() or loading_frozen_module() else "unmarshals a code object outside the import system"
         if event == "import":
             name = args[0] if args else ""
             if isinstance(name, str) and name.split(".")[0] in _REFUSED_MODULES:

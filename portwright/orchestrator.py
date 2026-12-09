@@ -14,7 +14,7 @@ from pathlib import Path
 
 from portwright import arbiter, resources
 from portwright.agents import AgentResult, AgentSession, Backend, LimitReached
-from portwright.evaluation import Project, Verification, add_regressions, differential_for, verify
+from portwright.evaluation import Project, Verification, add_regressions, differential_for, prune_regressions, verify
 from portwright.gates import GateResult
 from portwright.gates.bench import load_benchmarks, performance_gate, run_benchmarks, run_native_benchmarks, speedups
 from portwright.gates.canaries import canary_gate, confirm_written_canaries, load_written_canaries
@@ -208,7 +208,7 @@ class Porter:
                   for name in changed if name in self.run_state.read().get("shared", {})}
         if frozen:
             self.run_state.update(lambda d: d["shared"].update(frozen))
-        self._log(f"  added the harness's package root to the port ({relative})")
+        self._log(f"  {'updated' if verb == 'update' else 'added'} the harness's package root {'in' if verb == 'update' else 'to'} the port ({relative})")
 
     def redo_from(self, phase: str) -> None:
         """Forget that ``phase`` and every later phase ran, so the next run does them again."""
@@ -1290,6 +1290,9 @@ class Porter:
         """Add saved failures to the locked checks. Only harness code may do this."""
         pending = self.paths.control / "pending_regressions.json"
         if not pending.exists():
+            if prune_regressions(self.paths.checks):
+                self._log("  dropped saved regression inputs that named a comparison probe instead of an API")
+                self._lock_checks()
             return
         add_regressions(self.paths.checks, json.loads(pending.read_text()))
         pending.unlink()
@@ -1457,6 +1460,7 @@ class Porter:
 
     def _phase_harden(self) -> None:
         config = self.config
+        self._flush_regressions()  # a resumed run may still hold inputs that can't be replayed
         self._add_fuzz_targets()
         for cycle in range(1, config.harden_cycles + 1):
             self._log(f"  harden cycle {cycle}")

@@ -149,3 +149,14 @@ Rejected alternatives:
 - `defer`: these aren't APIs that wait for another task.
 - `--redo port`: it would redo merged work for a harness fix that touches only one task.
 - Editing board.json by hand: not a documented command form.
+
+## 17. Relaunch after the 04:13 container restart, with origin/main merged (#137)
+
+The container restarted at about 04:15 UTC and the run died with it (status `died`) at 48 sessions, about $34.37 at API rates. By then inline (90% new-code line coverage) and ext_attr_list (97%) had merged, and ext_code's first porter session had ended.
+
+The parent session reported that main now carries harness fix #137: without it, Python 3.13 can't import any port ("Frozen object named 'importlib.machinery' is invalid"), so this run's `differential_py3.13` gate, which runs only in the report phase, would fail. The run wasn't running, so I merged origin/main now rather than wait.
+
+- Command: `git merge origin/main`. Two conflicts, resolved by keeping both sides: `docs/harness-issues.md` (our rows 130–133 beside main's 136 and 137; row 129 was on both sides and keeps main's text) and `tests/test_port_guard.py` (our #133 temp-file test beside main's 3.13 frozen-import test). `portwright/compare/worker.py` merged cleanly: it is main's file plus only our #130 `_PRELOADED` change, which markdown still needs.
+- Check: `as-porter .venv/bin/python -m pytest -q tests/test_port_guard.py tests/test_deferred_judging.py`: 16 passed.
+- Rejected: taking main's `worker.py` wholesale, as the relay suggested. It would have dropped #130 and brought back the `importlib.metadata` refusal that poisoned markdown's worker. Also rejected: waiting until the report phase to merge, which would mean stopping a live run.
+- Then `portwright-start-docker` and the command in `/home/user/run-markdown.sh`, without `--redo`, and keepalive again.
