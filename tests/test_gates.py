@@ -295,3 +295,19 @@ def test_a_person_can_withdraw_an_approval(tmp_path):
     assert porter.run_state.read()["approved_differences"] == ["g outcome.kind"]
     with pytest.raises(SystemExit, match="isn't approved"):
         main(["approve", "--run-dir", run_dir, "--remove", "f outcome.args.v[0].v"])
+
+
+def test_a_gate_with_deeply_nested_details_can_be_recorded():
+    """pc_re's Python 3.13 differential crashed the re-gate in asdict (#262)."""
+    import json as _json
+
+    from portwright.gates import GateResult
+
+    nested = {"t": "list", "v": []}
+    for _ in range(700):
+        nested = {"t": "list", "v": [nested]}
+    gate = GateResult("differential_py3.13", False, "x", {"divergences": {"kind": {"example": nested}}})
+    recorded = gate.to_dict()
+    assert recorded["details"]["divergences"]["kind"]["example"] is nested
+    assert recorded["details"] is not gate.details
+    assert _json.loads(_json.dumps(recorded))["name"] == "differential_py3.13"
