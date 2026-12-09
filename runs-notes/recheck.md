@@ -61,6 +61,17 @@ The earlier audit's protocol-probe failures (copying a Match, pickling a Pattern
 | fuzz | PASS: 2 targets |
 | rust_mutation | PASS: 38/38 Rust mutants caught |
 
+### pc_datetime: 4 of 9 pass
+
+| Gate | Result |
+|---|---|
+| self_comparison | PASS: no differences across 17911 calls to 34 APIs |
+| coverage | PASS: 100% |
+| canaries | PASS: 38/40 hand-written planted bugs (95%); 1 missed that no upstream test notices either |
+| integrity | FAIL: the same strict-PyO3 rule as pc_format |
+| plain_replay, holdout_tests, differential_py3.13, rust_mutation | not run: the port can't be built until integrity passes |
+| fuzz | PASS: no crashes in 34 targets |
+
 ## Decided by the agent
 
 - **Re-gates run with 3 GB per gate container** (`KEEP=PORTWRIGHT_GATE_MEMORY PORTWRIGHT_GATE_MEMORY=3g runs-notes/launch.sh NAME --regate`, keepalive started with the same). The gate pool is 40% of RAM (6.2 GB here) and the default gate is 6 GB, so only one gate container ran on the machine at a time: eight re-gates queued behind it with the load near 1 on 4 cores, and no agents run during a re-gate to use the other 60%. With 3 GB two gates run at once. Rejected: keeping 6 GB (re-gates were taking about 3 hours of queueing per gate round, and container restarts kept discarding them); 2 GB (three at once, but the PyO3 builds and the canary workers are more likely to hit the limit). A gate that fails with exit 137 or "Killed" is re-run at 6 GB before it counts.
