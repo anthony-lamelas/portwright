@@ -61,7 +61,7 @@ def test_a_failing_argument_expression_is_its_own_outcome():
     module = types.ModuleType("toy")
     outcome = run_request({"op": "call", "path": "use", "args": [{"t": "python", "v": "__import__('toy_missing_xyz')"}]},
                           module, Handles())
-    assert outcome["kind"] == "argument_failed"
+    assert outcome["kind"] == "bad_argument"
     assert outcome["type"] == "ModuleNotFoundError"
 
 
@@ -81,14 +81,3 @@ def test_a_real_difference_still_blocks_the_task(tmp_path, checks):
     wrong = side(tmp_path, "wrong", WRONG)
     result = differential_for(project(reference, checks), wrong["path"], apis=["use"], max_examples=20)
     assert not result.passed
-
-
-def test_a_module_repr_leaves_out_its_source_file():
-    import types
-
-    from portwright.compare.worker import _repr_text
-    module = types.ModuleType("toy.sub")
-    module.__file__ = "/somewhere/toy/sub.py"
-    assert _repr_text(module) == "<module 'toy.sub'>"
-    assert _repr_text(types.ModuleType("toy.native")) == "<module 'toy.native'>"
-    assert _repr_text("<module 'x' from 'y'>") == "\"<module 'x' from 'y'>\""

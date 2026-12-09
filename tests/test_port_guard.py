@@ -153,3 +153,69 @@ def test_probe():
 '''.replace("from portwright.compare import same", "from portwright.compare import PythonExpression, same"))
     run = run_checks(checks, reference, port, max_examples=5, seed=1)
     assert not run.divergences and run.exit_status == 0, json.dumps(run.divergences)[:1500] + run.output[-1500:]
+
+
+GUARD_SCRIPT = '''
+import sys, marshal, _imp
+sys.path.insert(0, "/w")
+import worker
+data = marshal.dumps(compile("X = 1", "m", "exec"))
+allow, violations = worker.install_guard("/w")
+import importlib.machinery
+results = []
+for attempt in (lambda: _imp.get_frozen_object("zipimport", data), lambda: marshal.loads(data)):
+    try:
+        attempt()
+        results.append("allowed")
+    except (ImportError, PermissionError):
+        results.append("refused")
+print(" ".join(results))
+'''
+
+
+@pytest.mark.skipif(not image_available(), reason="needs the toolchain image's Python 3.13")
+def test_the_guard_lets_python_3_13_import_frozen_standard_modules():
+    """dateutil's Python 3.13 gate stopped at "Frozen object named 'importlib.machinery'
+    is invalid": 3.13 audits a frozen module's unmarshalling, which the guard refused."""
+    import subprocess
+
+    from portwright.toolchain import IMAGE
+
+    worker = REPO / "portwright" / "compare" / "worker.py"
+    for python in ("python3", "python3.13"):
+        done = subprocess.run(
+            ["docker", "run", "--rm", "--network", "none", "-v", f"{worker}:/w/worker.py:ro",
+             IMAGE, python, "-I", "-c", GUARD_SCRIPT],
+            capture_output=True, text=True, timeout=120,
+        )
+        assert done.returncode == 0, done.stderr[-2000:]
+        assert done.stdout.split() == ["refused", "refused"], (python, done.stdout)
+
+
+@pytest.mark.parametrize("python", ["python3.12", "python3.13"])
+def test_the_guard_lets_the_interpreter_load_its_own_frozen_modules(python, tmp_path):
+    """#202: Python 3.13 unmarshals frozen stdlib modules such as importlib.machinery at
+    import, and the guard refused that, so no port could load on 3.13. Unmarshalling
+    anything else is still refused."""
+    import subprocess
+
+    if shutil.which(python) is None:
+        pytest.skip(f"{python} isn't installed")
+    script = textwrap.dedent(f'''
+        import sys
+        sys.path.insert(0, {str(REPO)!r})
+        from portwright.compare.worker import install_guard
+        allow, violations = install_guard({str(tmp_path)!r})
+        for name in [m for m in sys.modules if m in ("importlib.machinery", "importlib.util")]:
+            del sys.modules[name]
+        import importlib.machinery, importlib.util
+        import marshal
+        try:
+            marshal.loads(marshal.dumps(1))
+        except PermissionError:
+            print("refused")
+        print(violations())
+    ''')
+    done = subprocess.run([python, "-I", "-c", script], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == ["refused", "['unmarshals a code object outside the import system']"]

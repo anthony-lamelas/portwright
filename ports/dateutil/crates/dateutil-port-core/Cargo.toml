@@ -1,0 +1,16 @@
+[package]
+name = "dateutil-port-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Experimental, unofficial Rust port of dateutil."
+
+[dependencies]
+pc-re-port-core = { path = "../../vendor/pc_re" }
+pc-datetime-port-core = { path = "../../vendor/pc_datetime" }
+num-bigint = "0.4"
+num-integer = "0.1"
+num-traits = "0.2"
+indexmap = "2"
+thiserror = "1"

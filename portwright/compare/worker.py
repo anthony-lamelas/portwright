@@ -32,17 +32,6 @@ DEPTH_LIMIT = 40
 # Only memory addresses, as in "<Foo object at 0x7f...>". Masking every 0x token
 # made re.compile('0x1f') equal re.compile('0xDEAD').
 _ADDRESS = re.compile(r"(?<=\bat )0x[0-9a-fA-F]+")
-# A module's repr ends in " from '<its source file>'" when it has one. That is where the
-# original happens to be installed, and a compiled port module has no source file, so
-# sqlparse's run stopped for the same difference module by module (#113).
-_MODULE_SOURCE = re.compile(r"^(<module '[^']*') from '.*'>$", re.S)
-
-
-def _repr_text(value) -> str:
-    text = _ADDRESS.sub("0x_", _safe(repr, value))
-    if isinstance(value, types.ModuleType):
-        text = _MODULE_SOURCE.sub(r"\1>", text)
-    return text
 
 
 class PythonExpression:
@@ -277,6 +266,10 @@ def canon(value, handles, depth=0, seen=()):
         return {"t": "timedelta", "v": [value.days, value.seconds, value.microseconds]}
     if kind is type:
         return {"t": "class", "v": _class_name(value)}
+    if isinstance(value, types.ModuleType):
+        # A module's repr names the file it was loaded from, which is wherever the
+        # original was checked out; a compiled port's submodule has none (dateutil, #113).
+        return {"t": "module", "v": _safe(lambda m: m.__name__, value), "handle": handles.add(value)}
     if isinstance(value, BaseException):
         return {"t": "exception", "v": _describe_exception(value, depth, seen)}
     if _is_iterator(value):
@@ -287,7 +280,7 @@ def canon(value, handles, depth=0, seen=()):
         "t": "object",
         "class": kind.__qualname__,
         "module": getattr(kind, "__module__", None),
-        "repr": _repr_text(value),
+        "repr": _ADDRESS.sub("0x_", _safe(repr, value)),
         # The red-team's port returned an object that copied the original's class name,
         # module and repr; its bases are harder to fake and now part of the outcome.
         "mro": [_class_name(cls) for cls in kind.__mro__],
@@ -531,11 +524,12 @@ def run_request(request, module, handles):
     try:
         args = [decode(item, handles) for item in request.get("args", [])]
         kwargs = {key: decode(item, handles) for key, item in request.get("kwargs", {}).items()}
-    except Exception as exc:
-        # A check's argument expression failed before the call, say because it builds
-        # its argument with an API a later task ports (#111). The call never reached
-        # its API; the gate decides what that means while porting is partial.
-        return {**_describe_exception(exc), "kind": "argument_failed", "args_after": [], "kwargs_after": {},
+    except BaseException as exc:
+        # A check's argument expression failed here, before the target was reached:
+        # dateutil's tz checks build tzinfo arguments with gettz, which a later task
+        # ports. The worker used to die on it, and the call counted as a crash of
+        # the API being called (#115).
+        return {**_describe_exception(exc), "kind": "bad_argument", "args_after": [], "kwargs_after": {},
                 "stdout": "", "warnings": []}
     captured = io.StringIO()
     outcome = {}
@@ -705,6 +699,28 @@ def install_guard(site):
             frame = frame.f_back
         return False
 
+    def loading_frozen_module():
+        # Python 3.13 audits the unmarshalling of a frozen standard-library module, such
+        # as importlib.machinery: FrozenImporter.exec_module calls
+        # _call_with_frames_removed(_imp.get_frozen_object, name). Without the data
+        # argument that only loads code built into the interpreter.
+        import _imp
+
+        frame = getframe(2)
+        for _ in range(4):
+            if frame is None:
+                return False
+            code = frame.f_code
+            if code.co_filename == "<frozen importlib._bootstrap>" and code.co_name == "_call_with_frames_removed":
+                local = frame.f_locals
+                caller = frame.f_back
+                return (local.get("f") is _imp.get_frozen_object and len(local.get("args", ())) == 1
+                        and not local.get("kwds") and caller is not None
+                        and caller.f_code.co_filename == "<frozen importlib._bootstrap>"
+                        and caller.f_code.co_name == "exec_module")
+            frame = frame.f_back
+        return False
+
     def problem(event, args):
         if event == "compile":
             source, filename = args[0], args[1]
@@ -719,7 +735,7 @@ def install_guard(site):
                 return None
             return f"compiles Python source ({filename!r}) that isn't a file of the port or the standard library"
         if event in ("marshal.loads", "marshal.load"):
-            return None if loading_from_roots() else "unmarshals a code object outside the import system"
+            return None if loading_from_roots() or loading_frozen_module() else "unmarshals a code object outside the import system"
         if event == "import":
             name = args[0] if args else ""
             if isinstance(name, str) and name.split(".")[0] in _REFUSED_MODULES:
