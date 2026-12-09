@@ -293,3 +293,9 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
   - **Decided by the agent:** fixed the verdict as harness issue #140 (failed drop_in, plain_replay or differential_pyX gates now make the result "not conforming"), then `run --redo report` so drop_in runs with uv available.
   - Rejected alternative: edit CONFORMANCE.md by hand. The next report run would overwrite it, and other runs would keep the gap.
   - Expected outcome: still "not conforming" until the user decides on the py3.13 `re.PatternError` item.
+- Report redo (19:11–19:42 UTC): **Result: not conforming.** Main gates, plain_replay, holdout (608/608) and refuzz pass. differential_py3.13 still fails on the held `re.PatternError` item.
+- **drop_in ran: rich 2 flagged, pytest 0 flagged** (rich 948 passed with the original, 946 with the port; 8 fail with both).
+  - Flagged: `test_syntax::test_from_path_lexer_override` (`lexer="rust"` gives None) and `test_syntax::test_syntax_guess_lexer` (`banana.html` with `<%= %>` guesses `html`, not `rhtml`).
+  - Cause: the dependents runner installs the **full** upstream Pygments a43b45dc (263 lexer modules) as the original, while the port is the 25-lexer subset. The Rust and RHTML lexers are outside the subset.
+  - **Decided by the agent:** no port change and no approval. The difference is the agreed scope, and it's a real drop-in limitation for users who need those lexers, so it stays visible in the report as a fail.
+  - Rejected alternatives: point drop_in at the trimmed subset (that would hide a real drop-in gap); add the two lexers (that's a scope change for the user).
