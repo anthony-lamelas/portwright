@@ -198,25 +198,6 @@ def test_seven_then_more():
     assert any("panicked at src/lib.rs:1:1: boom 7" in text for text in examples), json.dumps(run.divergences)[:2000]
 
 
-@pytest.mark.skipif(not image_available(), reason="needs the toolchain image's Python 3.13")
-def test_the_guard_lets_python_3_13_import_frozen_standard_modules():
-    """dateutil's Python 3.13 gate stopped at "Frozen object named 'importlib.machinery'
-    is invalid": 3.13 audits a frozen module's unmarshalling, which the guard refused."""
-    import subprocess
-
-    from portwright.toolchain import IMAGE
-
-    worker = REPO / "portwright" / "compare" / "worker.py"
-    for python in ("python3", "python3.13"):
-        done = subprocess.run(
-            ["docker", "run", "--rm", "--network", "none", "-v", f"{worker}:/w/worker.py:ro",
-             IMAGE, python, "-I", "-c", GUARD_SCRIPT],
-            capture_output=True, text=True, timeout=120,
-        )
-        assert done.returncode == 0, done.stderr[-2000:]
-        assert done.stdout.split() == ["refused", "refused"], (python, done.stdout)
-
-
 @pytest.mark.parametrize("python", ["python3.12", "python3.13"])
 def test_the_guard_lets_the_interpreter_load_its_own_frozen_modules(python, tmp_path):
     """#202: Python 3.13 unmarshals frozen stdlib modules such as importlib.machinery at
