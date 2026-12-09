@@ -78,7 +78,9 @@ def plain_replay_gate(site: str | Path, module: str, samples: list[dict], *, pyt
     site = str(Path(site).resolve())
     stateful = 0
     if reference is not None:
-        originals, failure = _replay(str(Path(reference).resolve()), module, samples, reference_python or python, timeout)
+        # The original's interpreter is a host path; the container runs its own (#223).
+        originals, failure = _replay(str(Path(reference).resolve()), module, samples,
+                                     isolation.python(reference_python or sys.executable), timeout)
         if failure:
             return GateResult("plain_replay", False, f"the original's replay didn't finish (exit {failure[0]})",
                               {"output": failure[1]})
