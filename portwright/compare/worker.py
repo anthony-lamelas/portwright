@@ -646,6 +646,7 @@ def install_guard(site):
     found = []
     getframe = sys._getframe
     realpath, isfile = os.path.realpath, os.path.isfile
+    from _imp import is_frozen
 
     def under_roots(name):
         if not isinstance(name, str) or not name.startswith("/") or not isfile(name):
@@ -684,6 +685,15 @@ def install_guard(site):
             if code.co_filename == "<frozen importlib._bootstrap_external>" and code.co_name == "get_code":
                 local = frame.f_locals
                 return any(under_roots(local.get(key)) for key in ("source_path", "bytecode_path", "path"))
+            if code.co_filename == "<frozen importlib._bootstrap>" and code.co_name == "exec_module":
+                # FrozenImporter loading a module frozen into the interpreter. Python 3.13
+                # dropped deep-freezing, so importlib.machinery and friends are unmarshalled
+                # from the interpreter's own data at import (#202). exec_module passes only
+                # the name to _imp.get_frozen_object, so nothing outside can be slipped in.
+                local = frame.f_locals
+                spec, name = local.get("spec"), local.get("name")
+                return (isinstance(name, str) and getattr(spec, "origin", None) == "frozen"
+                        and getattr(spec, "name", None) == name and is_frozen(name))
             frame = frame.f_back
         return False
 
