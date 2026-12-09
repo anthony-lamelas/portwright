@@ -10,11 +10,11 @@ import ast
 import copy
 import random
 import shutil
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 from portwright import isolation
+from portwright.resources import gate_pool
 from portwright.gates import GateResult
 from portwright.gates.differential import PYTEST_EXIT_OK, PYTEST_EXIT_TESTS_FAILED, run_checks
 
@@ -249,7 +249,7 @@ def confirm_written_canaries(
                 return mutant, ["<tests didn't run>"]
         return mutant, sorted(test for test in passing if outcome.get(test) != "passed")
 
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+    with gate_pool(workers) as pool:
         judged = list(pool.map(judge, written))
     return {
         "confirmed": {mutant.description: failed[:5] for mutant, failed in judged if failed},
@@ -288,7 +288,7 @@ def canary_gate(
     mutants = list(written) if written else list_mutants(source_dir)
     if not written and sample is not None and sample < len(mutants):
         mutants = sorted(random.Random(seed).sample(mutants, sample), key=lambda m: (m.file, m.line))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
+    with gate_pool(workers) as pool:
         outcomes = list(
             pool.map(
                 lambda m: _run_one(m, source_dir, checks_dir, module, python, seed, max_examples, timeout),

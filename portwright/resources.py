@@ -30,6 +30,31 @@ from pathlib import Path
 
 from portwright.limits import LimitReached
 
+
+# Set when the run is told to stop (SIGTERM, which ``cli pause`` sends).
+STOPPING = threading.Event()
+
+
+@contextmanager
+def gate_pool(workers: int):
+    """A thread pool for a gate's work items that a stopping run doesn't wait out (#240).
+
+    ``with ThreadPoolExecutor()`` waits on exit for every queued item, so the SystemExit
+    that SIGTERM raises in the main thread sat behind the whole canary or mutation gate:
+    pyparsing's ``cli pause`` still had the run starting new gate containers minutes later.
+    On an exception the queue is dropped and nothing new starts; items already running
+    finish, which is at most one check run each.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    pool = ThreadPoolExecutor(max_workers=max(1, workers))
+    try:
+        yield pool
+    except BaseException:
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    pool.shutdown(wait=True)
+
 # ---------------------------------------------------------------- memory
 
 

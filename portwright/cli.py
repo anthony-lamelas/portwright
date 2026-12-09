@@ -139,7 +139,11 @@ def _command_run(options) -> int:
     heartbeat.start()
     # Turn SIGTERM into an exit so the cleanup below runs. SIGKILL can't be caught;
     # the heartbeat, the containers' own time limit and the startup cleanup cover that case.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    def stop(*_):
+        resources.STOPPING.set()  # gate pools stop taking work (#240)
+        sys.exit(143)
+
+    signal.signal(signal.SIGTERM, stop)
     deadline = time.time() + options.max_wait_hours * 3600
     if options.redo:
         Porter(config, backend).redo_from(options.redo)

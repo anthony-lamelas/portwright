@@ -35,7 +35,7 @@ def fuzz_gate(workspace, *, seconds_per_target: int = 60, target_dir=None, paral
     at 2 GB, in a 3 GB container, and the machine's gate pool decides how many run at
     once (``resources.GateBudget``).
     """
-    from concurrent.futures import ThreadPoolExecutor
+    from portwright.resources import gate_pool
 
     targets = list_fuzz_targets(workspace)
     if not targets:
@@ -61,7 +61,7 @@ def fuzz_gate(workspace, *, seconds_per_target: int = 60, target_dir=None, paral
         )
 
     crashes, memory_limit = {}, {}
-    with ThreadPoolExecutor(max_workers=max(1, parallel)) as pool:
+    with gate_pool(parallel) as pool:
         for target, done in pool.map(run, targets):
             if done.returncode == 0:
                 continue

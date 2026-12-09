@@ -70,7 +70,7 @@ def mutation_gate(
     The sample is split across ``parallel`` workers, each with its own copy of the
     source, build directory and package folder, so they never share files.
     """
-    from concurrent.futures import ThreadPoolExecutor
+    from portwright.resources import STOPPING, gate_pool
 
     work_dir = Path(work_dir).resolve()
     copy = work_dir / "source"
@@ -96,6 +96,8 @@ def mutation_gate(
         target = Path(target_dir) / f"mutant-{index}" if target_dir else None
         results = []
         for mutant in mutants[index::workers]:
+            if STOPPING.is_set():  # each worker runs a whole share, so it checks itself (#240)
+                break
             diff = mutant["diff"]
             if not _apply(diff, mine, mutant["file"]):
                 results.append(("unviable", "the mutant didn't apply"))
@@ -133,7 +135,7 @@ def mutation_gate(
 
     caught, missed, unviable = [], [], 0
     reasons: dict[str, int] = {}
-    with ThreadPoolExecutor(max_workers=workers) as pool:
+    with gate_pool(workers) as pool:
         for results in pool.map(work, range(workers)):
             for verdict, label in results:
                 if verdict == "caught":
