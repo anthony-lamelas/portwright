@@ -17,7 +17,11 @@ Run: `runs/humanize`, humanize 4.17.0 (`a95004512dde4e8f0269946bb4af754382347441
 - Rejected: stopping the run until the user approves `enum` (the user wants runs not to stop for a person); approving the import myself (not mine to approve); reaching `enum` indirectly (evades the integrity gate).
 - Needed a harness fix: `decide` couldn't reopen a blocked task (#220).
 
-### Held for the user
+### Python-import approvals: declined by the user (2026-12-09)
 
-- `approve --python-import enum` (task `time`): only so `humanize.time.Unit` (non-public) can be a real `enum.Enum`. Not needed for parity of the public API.
-- `approve --python-import gettext` (also requested with `threading` and `importlib.resources`, task `i18n`): the arbiter held these. The port implemented i18n natively instead: its own `.mo` parser, plural evaluator and look-alike `NullTranslations`/`GNUTranslations` classes. `activate()` therefore returns a port class, not a real `gettext.GNUTranslations`.
+The user declined `approve --python-import` for `enum`, `gettext`, `threading` and `importlib.resources` (relayed by the parent session). Nothing was approved. They are no longer held. The native workarounds stay:
+
+- `humanize.time.Unit` is a native class (not an `enum.Enum`); it isn't public.
+- i18n is native: its own `.mo` parser, plural-expression evaluator, look-alike `NullTranslations`/`GNUTranslations` classes and a Rust thread-local for the active locale. `activate()` returns the port's class, not a real `gettext.GNUTranslations`.
+
+Recorded for the run's agents with `portwright.cli decide --run-dir runs/humanize "A person declined the Python-import approvals ..."`.
