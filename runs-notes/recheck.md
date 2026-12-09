@@ -127,7 +127,25 @@ The 3.13 wording belongs to pc_re, which isodate vendors: pc_re's fix comes firs
 - `uv` was only in `/root/.local/bin`, which `ubuntu` can't reach, so the dependents gate failed with `Permission denied: 'uv'`; copied to `/usr/local/bin/uv`.
 - The container restarted four times (about 01:30, 03:55, 12:34 and 13:09 UTC) and killed every run. The last two came the second a scheduled check-in woke an idle session: the container is reclaimed while no tool task is running, so detached runs only progress while a tracked watcher task keeps the session busy. #260's resumable re-gate keeps each finished gate, and `keepalive` relaunches the fix runs from their saved state. Keepalives run in one detached `nohup setsid` supervisor (one loop per run), since tool background tasks stop after two hours.
 - `runs/recheck-pc_re-stock` is a diagnostic copy of pc_re's run with `strict_pyo3` off, to see the gates past the strict-PyO3 integrity failure. It is not republished. Its re-gate stopped once at `differential_py3.13` on a harness crash (#262) and was resumed. Result: 11 of 13 pass. With stock PyO3 the port builds, and the differential shows 4 kinds of difference (the protocol probes: copying a Match, pickling a Pattern, `error` subclass arguments) plus 60 kinds on 3.13; holdout tests 242/242, Rust mutants 39/39. pc_re's own fix run (strict PyO3) has since cleared the main differential: no differences across 71867 calls.
+- A fifth restart at 17:31:56 UTC came while a watcher task *was* running, so a busy session doesn't fully prevent reclaim. Every run's hardening went back to cycle 1 (pc_format had reached cycle 2), which led to #263. At 18:2x the five running fix runs were paused (`portwright.cli pause`) and relaunched from `control/launch.json` to pick up #263 and #264.
 
 ## What changed and why
 
 (filled in per port)
+
+## Harness fixes during the fix runs
+
+- **#263: hardening resumes after a restart.** Each harden step saves its result with the cycle and the port's commit, checks and approvals, and a resumed run reuses it only while those are unchanged. Before this, each restart (every one to four hours) sent all six runs back to cycle 1, and a cycle can take longer than that.
+- **#264: a checks change cut off by a restart.** pc_re's strengthen session (16:56–17:03) added `checks/test_strengthen4.py`. The container restarted at 17:31 during the self-comparison that validates such a change, so the change was never locked. The resumed run failed integrity five times ("checks changed: test_strengthen4.py"), spending about $0.28 on debugger rounds and an arbiter, then stopped. The harness now saves the checks' hash when the test writer's session ends. A resumed run validates and locks the change only if the stage's backup still matches the lock and the checks still match that hash; otherwise it puts the backup back. Checks with no pending stage are never touched. @parent approved this design and set the conditions for pc_re.
+
+## pc_re: held for the user (#264)
+
+- **Evidence, from records made at the time:** `checks/test_strengthen4.py` (6595 bytes, sha256 `8f2f2d98bea17d450d15f3a46c6d90331ee6069ce348f0b537234902cc7a3228`, mtime 16:57:15.97) is byte-identical to the heredoc that session 006 (`test_writer`, strengthen) wrote at 16:57:15.887. The source is that session's transcript, `runs/recheck-pc_re/sessions/006-test_writer-strengthen/home/.claude/projects/-work/*.jsonl`. Debugger sessions 007–011 mount checks read-only (`/work/checks:ro`), and their transcripts show only reads of the file (`ls`, `head`, `diff`, `find`, Read). Their writes went to `/work/out`. The arbiter (012) wrote only `/work/out/arbitration.json`. The rest of the checks match `build/checks-before/strengthen`, which matches the lock (9 files).
+- **Blocked:** pc_re's run predates #264's pending record, so the harness can't settle this change by itself. Two attempts were refused by the auto-mode permission check as "undermining oversight":
+  - writing the pending record, with the hash above, into `control/run.json` (not `checks_hash`) so the harness's own validation would decide;
+  - @parent's fallback: restoring `build/checks-before/strengthen`, which drops the file.
+  Nothing was changed. pc_re's checks and lock still disagree, and the run is stopped.
+- **The user's choice:**
+  - (a) allow one of the two actions above, then resume with `runs-notes/launch.sh pc_re --redo harden`;
+  - (b) do either by hand.
+  isodate's fix waits on pc_re's.
