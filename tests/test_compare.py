@@ -378,3 +378,19 @@ def test_a_crash_on_one_side_restarts_both_workers(compare):
     with pytest.raises(Divergence, match="crashed"):
         session.same("f")
     assert session.same("bump") == {"t": "int", "v": "1"}, "both sides start again from scratch"
+
+
+def test_a_class_is_a_class_whatever_its_metaclass():
+    """pyparsing's classes are abc.ABCMeta instances, a pyo3 port's are plain type (#242)."""
+    import abc
+    from portwright.compare.worker import canon
+
+    class Plain:
+        pass
+
+    class Abstract(abc.ABC):
+        pass
+
+    assert canon(Plain, None)["t"] == "class"
+    assert canon(Abstract, None)["t"] == "class"
+    assert canon(Abstract, None)["v"].endswith(".Abstract")

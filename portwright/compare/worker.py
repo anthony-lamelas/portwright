@@ -271,7 +271,9 @@ def canon(value, handles, depth=0, seen=()):
         return {"t": "date", "v": value.isoformat()}
     if kind is dt.timedelta:
         return {"t": "timedelta", "v": [value.days, value.seconds, value.microseconds]}
-    if kind is type:
+    if isinstance(value, type):
+        # Any metaclass: pyparsing's classes are abc.ABCMeta instances, a pyo3 port's
+        # are plain type, and both are the same class to a caller (#242).
         return {"t": "class", "v": _class_name(value)}
     if isinstance(value, types.ModuleType):
         # A module's repr names the file it was loaded from, which is wherever the
