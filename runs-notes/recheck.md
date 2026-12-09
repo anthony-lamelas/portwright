@@ -46,6 +46,21 @@ The one real failure is the strict-PyO3 rule added after this port was made (#12
 
 The earlier audit's protocol-probe failures (copying a Match, pickling a Pattern, subclassing `error` with float or str arguments) sit in the differential, which can't run until the port builds; `runs/recheck-pc_re-stock` (stock PyO3) shows them in the meantime.
 
+### pytimeparse: 11 of 13 pass
+
+| Gate | Result |
+|---|---|
+| self_comparison | PASS: no differences across 33716 calls to 2 APIs; 6 not compared (original timed out or crashed) |
+| coverage | PASS: 94.2% |
+| canaries | PASS: 115/126 planted bugs (91%) |
+| integrity, rust_quality, license, build | PASS |
+| differential | FAIL: public surface: `timeparse.COMPILED_SIGN`, `COMPILED_TIMEFORMATS`, `MULTIPLIERS`, `OPT`, `OPTSEP` missing from the port (the module-level regex pieces and table the original exposes) |
+| plain_replay | PASS: no calls to replay |
+| holdout_tests | PASS: 60/60 |
+| differential_py3.13 | FAIL: harness bug, not the port: the worker's guard refused 3.13's frozen `importlib.machinery`, so no port could start (#261, fixed in b76d8a0) |
+| fuzz | PASS: 2 targets |
+| rust_mutation | PASS: 38/38 Rust mutants caught |
+
 ## Decided by the agent
 
 - **Re-gates run with 3 GB per gate container** (`KEEP=PORTWRIGHT_GATE_MEMORY PORTWRIGHT_GATE_MEMORY=3g runs-notes/launch.sh NAME --regate`, keepalive started with the same). The gate pool is 40% of RAM (6.2 GB here) and the default gate is 6 GB, so only one gate container ran on the machine at a time: eight re-gates queued behind it with the load near 1 on 4 cores, and no agents run during a re-gate to use the other 60%. With 3 GB two gates run at once. Rejected: keeping 6 GB (re-gates were taking about 3 hours of queueing per gate round, and container restarts kept discarding them); 2 GB (three at once, but the PyO3 builds and the canary workers are more likely to hit the limit). A gate that fails with exit 137 or "Killed" is re-run at 6 GB before it counts.
