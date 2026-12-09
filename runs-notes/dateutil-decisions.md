@@ -626,3 +626,9 @@ the patch are removed, because the last attempt merged.
 - Debugger sessions 92 and 95 (task long1, ZoneInfoFile tar chains) each hit the 2-hour limit and were logged at ~$0.00. Usage only arrives when `claude -p` finishes, so the run's ~$48 total leaves out about 4 hours of debugger time.
 - Fix #281: timed-out sessions are counted as `uncosted_sessions` and the totals say so. The running orchestrator picks this up at its next launch; sessions 92 and 95 predate it and stay uncounted, which the final report will mention by hand.
 - 09:31: main_differential is still 27 kinds. fix-long1-2 was rejected because it broke `rrule.count` (17 raised→returned, 1 count 3→7), so that change never reached main. long1 is bounded by max_attempts=5, after which the harness blocks it.
+
+## Dec 9, 13:10: arbiter holds long1's remaining differences for a person
+
+- fix-long1-4 and -5 were rejected because they broke `rrule.count` (18–19 raised→returned, plus one count 3→7). No regression reached main.
+- Session 99 (arbiter) held "any of the 24 signatures still failing" for a person at the end, and the task restarted its attempts (session 100 = fix-long1-1 again). Held items: 6.
+- I'm not deciding this group. It mixes the tar-chain RecursionError cases (arguably a host artifact) with `_tzdata_impl._load_tzdata('UTC')` returning on the original but raising on the port, and 'Europe/UTC' giving TZFileNotFound vs AttributeError. The 'UTC' result is different on ordinary input, which is crucial, so it waits for the user.
