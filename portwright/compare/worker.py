@@ -675,12 +675,24 @@ def install_guard(site):
             frame = frame.f_back
         return False
 
+    import _imp
+
+    get_frozen_object = _imp.get_frozen_object
+
     def loading_from_roots():
         frame = getframe(2)
         for _ in range(12):
             if frame is None:
                 return False
             code = frame.f_code
+            if code.co_filename == "<frozen importlib._bootstrap>" and code.co_name == "_call_with_frames_removed":
+                # A frozen module, such as importlib.machinery on 3.13 (#261): the
+                # interpreter's own bytecode, from its built-in table. Only with the name
+                # alone: get_frozen_object's data argument would unmarshal any bytes.
+                local = frame.f_locals
+                args = local.get("args")
+                return (local.get("f") is get_frozen_object and not local.get("kwds")
+                        and type(args) is tuple and len(args) == 1 and type(args[0]) is str)
             if code.co_filename == "<frozen importlib._bootstrap_external>" and code.co_name == "get_code":
                 local = frame.f_locals
                 return any(under_roots(local.get(key)) for key in ("source_path", "bytecode_path", "path"))

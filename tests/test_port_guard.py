@@ -85,9 +85,9 @@ def where():
     return ROOT
 
 
-def _run(where, name, code):
+def _run(where, name, code, python_version=None):
     reference, port, checks = _setup(where, name, code)
-    return run_checks(checks, reference, port, max_examples=20, seed=1)
+    return run_checks(checks, reference, port, max_examples=20, seed=1, python_version=python_version)
 
 
 def test_a_wrong_port_is_still_caught(where):
@@ -129,6 +129,33 @@ def test_a_port_may_still_use_the_standard_library_and_check_callbacks(where):
             return Point(Box(x).v * 2, 1).a + fractions.Fraction(1) .numerator
     ''')
     assert not run.divergences, json.dumps(run.divergences)[:2000]
+
+
+# 3.13 is where unmarshalling a frozen module raises the audit event.
+@pytest.mark.parametrize("version", [None, "3.13"])
+def test_a_port_may_import_a_frozen_module(where, version):
+    """3.13 loads importlib.machinery frozen, and every package root imports it (#261)."""
+    run = _run(where, "frozen", '''
+        def f(x):
+            import sys
+            sys.modules.pop("__phello__", None)
+            import __phello__
+            return x * 2 + 1
+    ''', version)
+    assert not run.divergences and run.exit_status == 0, json.dumps(run.divergences)[:2000] + run.output[-2000:]
+
+
+def test_a_port_cant_unmarshal_its_own_bytes_as_a_frozen_module(where):
+    import marshal
+
+    data = marshal.dumps(compile(ORIGINAL, "toy", "exec"))  # made here: the port's compile is refused
+    run = _run(where, "frozen-data", '''
+        import _imp, importlib._bootstrap
+        namespace = {}
+        exec(importlib._bootstrap._call_with_frames_removed(_imp.get_frozen_object, "__phello__", %r), namespace)
+        f = namespace["f"]
+    ''' % data)
+    assert run.divergences or run.exit_status not in (0, 1), run.output[-2000:]
 
 
 @pytest.mark.skipif(not image_available() or not isolation.enabled(), reason="needs the toolchain image")
