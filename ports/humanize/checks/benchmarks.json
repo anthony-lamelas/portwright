@@ -1,0 +1,10 @@
+[
+{"name":"intcomma","target":"intcomma","args":[1234567.891, 2],"kwargs":{}},
+{"name":"intword","target":"intword","args":[1200000000],"kwargs":{}},
+{"name":"naturalsize","target":"naturalsize","args":[123456789],"kwargs":{"binary":true}},
+{"name":"naturaldelta","target":"naturaldelta","args":[93784],"kwargs":{}},
+{"name":"precisedelta","target":"precisedelta","args":[93784.5],"kwargs":{"minimum_unit":"milliseconds"}},
+{"name":"metric","target":"metric","args":[1500.0,"V"],"kwargs":{}},
+{"name":"natural_list","target":"natural_list","args":[["a","b","c","d"]],"kwargs":{}},
+{"name":"ordinal","target":"ordinal","args":[1012],"kwargs":{}}
+]

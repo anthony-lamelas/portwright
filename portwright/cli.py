@@ -225,8 +225,37 @@ def command_decide(options) -> int:
     run_json = path.parent / "run.json"
     if run_json.exists():
         _reopen_stopped(JsonStore(run_json))
+    for task_id in options.reopen or ():
+        _reopen_task(path.parent, task_id)
     print(f"Recorded in {path}")
     return 0
+
+
+def _reopen_task(control: Path, task_id: str) -> None:
+    """Put a blocked task back in the queue after a ruling that answers why it stopped (#220).
+
+    Its requests to change frozen code are answered by the ruling, so they no longer
+    count toward blocking it again; its attempts start over.
+    """
+    board = JsonStore(control / "board.json")
+    found = []
+
+    def reopen(data):
+        task = data.get("tasks", {}).get(task_id)
+        if task is None:
+            return
+        found.append(task["status"])
+        if task["status"] == "blocked":
+            task["status"] = "pending"
+            task["claim"] = None
+            task["attempts"] = 0
+    board.update(reopen)
+    if not found:
+        sys.exit(f"no task {task_id!r} on the board")
+    requests = control / "requests"
+    for request in requests.glob(f"done-{task_id}-a*.json") if requests.is_dir() else ():
+        request.rename(requests / ("ruled-" + request.name[len("done-"):]))
+    print(f"Reopened task {task_id}" if found[0] == "blocked" else f"Task {task_id} is {found[0]}, not blocked; left as it is")
 
 
 def command_grant(options) -> int:
@@ -379,6 +408,8 @@ def main(argv=None) -> int:
     decide = commands.add_parser("decide", help="record a ruling every later agent session must follow")
     decide.add_argument("--run-dir", required=True)
     decide.add_argument("text")
+    decide.add_argument("--reopen", action="append", metavar="TASK",
+                        help="put this blocked task back in the queue, as the ruling answers why it stopped (repeatable)")
     decide.set_defaults(handler=command_decide)
     grant = commands.add_parser("grant", help="unfreeze shared files in answer to a shared_change request")
     grant.add_argument("--run-dir", required=True)
