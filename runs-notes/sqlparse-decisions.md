@@ -117,3 +117,10 @@ under "Held for a person".
 - Session 84 hit the 5-hour usage limit at 23:59. The container then restarted and the run died. At 01:44 I started Docker and keepalive relaunched it.
 - Decision: treat this as a harness gap, not a difference to approve. Fixed it as #138 (c8d017d). Compiled submodules get a spec whose loader runs the port's `__wrapper_main__` entry, and the root's finder serves `<package>.__main__`. Documented in prompts/_shared.md, with tests in tests/test_package_root.py (102 affected tests pass as ubuntu).
 - 02:08: paused and relaunched with the recorded command. The run adopted the new package root and is back in harden cycle 1. The next debugger can add `__wrapper_main__` (`"__main__"` → `cli.main`, exiting with its result).
+
+## 2026-12-09 10:20 UTC: run finished; py3.13 gate fixed by merging main
+
+- The run finished at 10:00 with "matched on what was tested": main differential, 447/447 upstream, holdout 538/538 (#138 worked), drop_in (2 dependents, 4208 tests, none regressed), canaries 150/150, coverage 86.1%, Rust mutation 76%, fuzz clean, performance 9 faster / 0 slower.
+- differential_py3.13 failed with "Frozen object named 'importlib.machinery' is invalid". As the parent instructed, I merged origin/main (25b4da7), taking main's portwright/compare/worker.py.
+- Main's dateutil #115 (`bad_argument`) is the same fix as my #111, and main's dateutil #113 (modules compared by `__name__`) covers my #113. I took main's code for both and noted the overlap in harness-issues. Issue numbers 112 and 113 are now used twice (sqlparse and dateutil), and that is for the parent to renumber.
+- I then reran the report phase (`--redo report`) to rerun the py3.13 gate. Affected tests pass as ubuntu (71 passed).
