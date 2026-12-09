@@ -82,6 +82,18 @@ def test_missing_modules_reads_import_attribute_and_input_errors():
     assert missing_modules({"kind": "raised", "message": "No module named 'yaml'"}, "toy") == set()
 
 
+def test_missing_modules_reads_a_native_submodule_named_without_its_package():
+    """A pyo3 port's PyModule::new(py, "core") calls itself 'core', not 'pyparsing.core' (#241)."""
+    outcome = {"kind": "raised", "message": "module 'core' has no attribute 'Suppress'"}
+    assert missing_modules(outcome, "pyparsing") == {"pyparsing.core.Suppress"}
+    from portwright.evaluation import _owns
+    assert not _owns("pyparsing", ["Word", "Literal.parseImpl"], "pyparsing.core.Suppress")
+    # The standard library's modules are never the package's.
+    assert missing_modules({"kind": "raised", "message": "module 'os' has no attribute 'nope'"}, "pyparsing") == set()
+    # A missing bare module is a missing dependency, not one of the package's own.
+    assert missing_modules({"kind": "raised", "message": "No module named 'railroad'"}, "pyparsing") == set()
+
+
 def test_a_name_another_task_owns_in_a_shared_module_waits():
     """pygments.lexer holds lexer_base's Lexer and lexer_regex's RegexLexer."""
     from portwright.evaluation import _owns

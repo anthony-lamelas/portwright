@@ -375,6 +375,11 @@ def missing_modules(outcome, package: str) -> set[str]:
     pygments.lexer holds lexer_base's Lexer and lexer_regex's RegexLexer. Found in the
     exception text anywhere in the outcome: the call's own error, an error the checks
     caught and returned as a value, or an input that couldn't be built.
+
+    A bare module name that isn't the standard library's, holding a missing name, counts as the package's own
+    submodule: a port that builds its submodules with ``PyModule::new(py, "core")``
+    reports ``module 'core' has no attribute 'Suppress'`` for pyparsing.core (#241).
+    Only partial-work gates wait on these; the full comparison still counts them.
     """
     text = json.dumps(outcome, default=str)
     found = set()
@@ -389,6 +394,8 @@ def missing_modules(outcome, package: str) -> set[str]:
                 module = path = match
             if module == package or module.startswith(package + "."):
                 found.add(path)
+            elif with_name and "." not in module and module not in sys.stdlib_module_names:
+                found.add(f"{package}.{path}")
     return found
 
 
