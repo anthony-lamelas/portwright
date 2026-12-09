@@ -644,3 +644,9 @@ the patch are removed, because the last attempt merged.
   - cleanup and performance: didn't run again (their "agent changed nothing" results are from the earlier pass).
 - Bug #282: `for_agent` kept only the text's tail, and long1's examples are huge tar-building expressions. Every long1 debugger saw only part of one tar example, never the `_load_tzdata('UTC')` / 'Europe/UTC' differences, so those were never worked on. The stop reason was likewise unreadable. Fixed: examples are clipped, and stop reasons use a gate/signature summary.
 - Relaunched with the recorded command plus `--redo harden`, the coordinator's instruction, so debuggers see the full failure list and cleanup and performance can rerun. The long1 hold (crucial 'UTC' case) stays for the user if it persists.
+
+## 22:10 UTC Dec 9: #283 (stale handles after an original timeout)
+
+- fix-long1-1 through fix-long1-5 cleared main's 27 differences but were rejected for the same `rrule.count` regression (18x raised→returned, 1x 3→7). Debuggers 107/108 and the "tried" notes traced it to the harness: the original times out on `__iter__` for never-matching rules (scans to year 9999), its worker restarts, and the next `count` on the same rule hits a stale handle.
+- Sessions 109 and 110 ended at the account's 5-hour usage limit (reset 21:30 UTC); the harness waited and continued at 21:37 (session 111).
+- Fixed as #283 in `compare/session.py`; gates pick it up on their next run, so no relaunch was needed. The long1 hold (tar chains + `_load_tzdata('UTC')`) is unchanged and still for the user.

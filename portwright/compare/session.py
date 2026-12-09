@@ -119,7 +119,8 @@ class Worker:
         self._closed = False
 
     def start(self) -> None:
-        self.generation += 1
+        if self.process is not None:
+            self.generation += 1  # it exited on its own; _kill, _dead and close count theirs
         self._buffer = b""
         self._closed = False
         if self.side.connect:
@@ -185,12 +186,14 @@ class Worker:
     def _dead(self) -> dict:
         code = self.process.wait()  # None through a worker host, which can't say
         self.process = None
+        self.generation += 1  # its objects are gone now, before any restart (#283)
         return {"kind": "crashed", "returncode": code}
 
     def _kill(self) -> None:
         self.process.kill()
         self.process.wait()
         self.process = None
+        self.generation += 1  # its objects are gone now, before any restart (#283)
 
     def close(self) -> None:
         if self.process is None:
@@ -204,6 +207,7 @@ class Worker:
                 self.process.kill()
                 self.process.wait()
         self.process = None
+        self.generation += 1
 
 
 def strip_handles(value):
@@ -331,6 +335,9 @@ class Pair:
         self._api = api
         self._reference = reference
         self._candidate = candidate
+        # Which worker processes made the handles. A restart after a timeout or crash
+        # loses them on that side (#283).
+        self._generations = (session.reference.generation, session.candidate.generation)
         self.porter_handle = None  # set per side while encoding; see Session._encode
 
     def __repr__(self) -> str:
@@ -339,10 +346,10 @@ class Pair:
         return f"<{self._api} object returned by an earlier call>"
 
     def call(self, name, /, *args, **kwargs):
-        return self._session._call(f"{self._api}.{name}", {"op": "call", "path": name}, (self._reference, self._candidate), args, kwargs)
+        return self._session._call(f"{self._api}.{name}", {"op": "call", "path": name}, (self._reference, self._candidate), args, kwargs, owner=self)
 
     def get(self, name):
-        return self._session._call(f"{self._api}.{name}", {"op": "get", "path": name}, (self._reference, self._candidate), (), {})
+        return self._session._call(f"{self._api}.{name}", {"op": "get", "path": name}, (self._reference, self._candidate), (), {}, owner=self)
 
 
 class Session:
@@ -400,7 +407,33 @@ class Session:
         message["kwargs"] = dict(zip(kwargs, self._encode(kwargs.values(), index)))
         return message
 
-    def _call(self, api, base, handles, args, kwargs, *, probe=False, replay=None):
+    def _outlived_worker(self, owner, args, kwargs) -> bool:
+        """Whether a Pair in this call was made by a worker process that has since restarted."""
+        current = (self.reference.generation, self.candidate.generation)
+        found = []
+
+        def walk(value):
+            if isinstance(value, Pair):
+                found.append(value)
+            elif type(value) in (list, tuple, set, frozenset):
+                for item in value:
+                    walk(item)
+            elif type(value) is dict:
+                for key, item in value.items():
+                    walk(key)
+                    walk(item)
+
+        walk([owner, *args, *kwargs.values()])
+        return any(pair._generations != current for pair in found)
+
+    def _call(self, api, base, handles, args, kwargs, *, probe=False, replay=None, owner=None):
+        if self._outlived_worker(owner, args, kwargs):
+            # The restarted side no longer has the object, so it would raise on a stale
+            # handle while the other side answers: a difference neither version has (#283).
+            if not probe:
+                counts = self.stats.setdefault(api, {"calls": 0, "returned": 0, "raised": {}, "timeout": 0, "crashed": 0})
+                counts["not_compared"] = counts.get("not_compared", 0) + 1
+            return None
         if not probe and base.get("op") == "call" and handles == (None, None):
             replay = (api, args, kwargs)  # only a top-level call can be replayed on its own
         reference_generation = self.reference.generation

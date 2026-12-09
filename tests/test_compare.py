@@ -155,6 +155,29 @@ def test_a_faster_port_is_not_a_difference_when_the_original_times_out(compare):
     session.same("g")
 
 
+def test_an_object_from_before_the_original_timed_out_is_not_compared_again(compare):
+    # The timeout restarts the original's worker, so the object it made earlier is
+    # gone there. Calling it again raised on the original only, which blamed the port
+    # for being faster (#283: rrule __iter__ then count on a never-matching rule).
+    body = """
+        class R:
+            def __init__(self, slow): self.slow = slow
+            def scan(self):
+                while self.slow: pass
+                return 0
+            def count(self): return 0
+    """
+    session = compare(body, body.replace("while self.slow: pass", "pass"), timeout=0.5)
+    rule = session.same("R", True)
+    rule.call("scan")
+    assert session.stats["R.scan"]["not_compared"] == 1
+    rule.call("count")
+    assert session.stats["R.count"]["not_compared"] == 1
+    assert not session.divergences
+    session.same("R", False).call("count")  # objects made after the restart compare as usual
+    assert session.stats["R.count"]["calls"] == 1 and not session.divergences
+
+
 def test_a_crash_still_counts_when_the_original_times_out(compare):
     session = compare(
         "def f():\n    while True: pass",
