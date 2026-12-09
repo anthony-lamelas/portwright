@@ -192,3 +192,5 @@ Cause: when one comparison worker crashed, only that worker restarted. The check
 Rejected alternatives:
 - Approving the differences: they're not harmless, and they aren't differences in the port.
 - Holding ext_extra as a crucial item: this isn't pickle, LegacyTestMeta or build_extension behavior. It's a comparison artifact.
+
+- 23:00 UTC: the harness suite passed with #141. Two container restarts cut the full run short, at 289 and then 283 tests, both with no failures. I ran the remaining 279 tests separately: 275 passed, 4 xfailed. Ran `as-porter .venv/bin/python -m portwright.cli retry --run-dir runs/markdown --task ext_extra --reason "Harness bug #141: …"` and relaunched without `--redo`.
