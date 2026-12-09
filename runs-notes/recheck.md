@@ -98,7 +98,25 @@ The earlier audit's protocol-probe failures (copying a Match, pickling a Pattern
 | fuzz | PASS: no crashes in 10 targets |
 | rust_mutation | PASS: 33/33 Rust mutants caught; 7 not viable |
 
+(The 4 main kinds are confirmed from the signatures in `regate.json`'s `divergences`.)
+
 The 3.13 wording belongs to pc_re, which isodate vendors: pc_re's fix comes first, then isodate's copy is refreshed. dateutil vendors pc_re too, on another session's branch; noted here, not changed.
+
+### parse: 11 of 14 pass
+
+| Gate | Result |
+|---|---|
+| self_comparison | PASS: no differences across 70884 calls to 52 APIs |
+| coverage | PASS: 98.1% |
+| canaries | PASS: 145/149 planted bugs (97%) |
+| integrity, rust_quality, license, build | PASS |
+| differential | FAIL: 19 kinds of difference. Protocol probes: subclassing `FixedTzOffset`, `Match`, `Result`, `ResultIterator`, `convert_first` and `int_convert` fails where the original allows it, and `copy.deepcopy` of a `Match` differs. Public surface: those six classes' `__init__` signatures differ, and `REGEX_SAFETY` and `dt_format_symbols_re` are missing |
+| plain_replay | PASS: no calls to replay |
+| holdout_tests | PASS: 113/115 (the 2 failures use private internals or mocks) |
+| drop_in | PASS: 2 dependents, 480 tests; none fails with the port that passed with the original (it first failed on `uv` being out of `ubuntu`'s reach; see Environment notes) |
+| differential_py3.13 | FAIL: 24 kinds: the same probes and surface, plus `parse`, `search` and `strf_date_convert` returning a different type on 3.13 for some inputs |
+| fuzz | PASS: no crashes in 11 targets |
+| rust_mutation | PASS: 38/38 Rust mutants caught; 2 not viable |
 
 ## Decided by the agent
 
