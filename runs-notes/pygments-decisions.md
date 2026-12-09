@@ -252,3 +252,17 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
   - Relaunched at 01:44: checks matched the lock, and Docker was restarted.
   - Another restart at about 03:35, during cycle 1's mutation testing again. Relaunched at 03:37.
 - **Harness #139:** hardening now resumes from its saved cycle and passed steps, as long as main and the checks are unchanged. It takes effect at the next relaunch, which, at this restart rate, will come soon.
+
+### Hardening, Dec 9: cycle 2 done and strengthening kept for the first time (03:40–12:12 UTC)
+
+- After the 03:40 relaunch (#139 loaded), no container restart interrupted hardening.
+- **Cycle 1:**
+  - long1: 339,202 calls, no differences; upstream tests 558/558; held-back tests 608/608.
+  - fuzz passed.
+  - Mutation: 26/36 caught (72%).
+  - Strengthening was discarded correctly: the new checks called formatters outside the subset (bbcode, groff, img, irc, latex, pango, rtf, ...), which fail in the original too.
+- **Cycle 2:**
+  - long2: 339,361 calls, no differences (35 not compared); upstream tests 558/558; held-back tests 608/608.
+  - fuzz passed.
+  - Mutation: 22/37 caught (59%, minimum 60%). The same mutants as Dec 1, since it's the same seed. It ran 07:16–11:13.
+- **Strengthening (session 103, about $1.16) was kept:** self_comparison passed with no differences across 116,669 calls to 661 APIs. Cycle 3, the final cycle, started at 12:11 with the strengthened checks.
