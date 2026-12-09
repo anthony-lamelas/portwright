@@ -135,3 +135,17 @@ The coordinating session relayed the user's request to continue. The container h
 ### 15. Relaunched after a container restart (2026-12-08 23:53 UTC)
 
 The container restarted at about 23:50 UTC and the run died with it (status `died`) at 37 sessions, about $30.81 at API rates. By then ext_tables_lists had merged (96% new-code line coverage), and inline was on its fifth attempt after four gate rejections. The remaining differences are in surrogate handling in `serializers.to_xhtml_string` and in `markdown.test_tools.LegacyTestMeta` producing no tests. Main had no new commits. I started Docker and relaunched with the command in `/home/user/run-markdown.sh`, without `--redo`, and restarted keepalive. The run resumed inline's fifth attempt as session 38. If inline blocks, I'll check whether the test_tools differences come from an API owned by an unmerged task (as with core_markdown in §12) before choosing between `defer` and a decision.
+
+### 16. inline blocked by a harness bug; fixed and retried (2026-12-09 02:27 UTC)
+
+The run stopped at 02:22 UTC with inline blocked after five attempts (44 sessions, about $31.62 at API rates). Most of the remaining differences were `test_tools.LegacyTestMeta` probes, carried through `inlinepatterns.dequote`: the original found the test files and the port found none. Three debugger sessions traced them to the harness. The checks write those files with `tempfile` in their own container, and the port runs in a separate read-only container that can't see that `/tmp`. Each temporary path counted as a new kind of difference. Attempt 5 also fixed the one real defect still showing, the surrogate slice offsets behind the `serializers.to_xhtml_string` difference.
+
+This is harness issue #133, fixed with tests: the checks' temporary folder is now shared read-only with the port's container at the same path. There was no way to reopen a task blocked by a harness bug, so I added `portwright.cli retry`.
+
+Command: `as-porter .venv/bin/python -m portwright.cli retry --run-dir runs/markdown --task inline --reason "Harness fix #133: ..."`, then the relaunch from §11.
+
+Rejected alternatives:
+- Approving the LegacyTestMeta differences: each temporary path is a separate signature, so approving them would need a new approval every gate run, and it would hide a real test_tools bug if one appeared.
+- `defer`: these aren't APIs that wait for another task.
+- `--redo port`: it would redo merged work for a harness fix that touches only one task.
+- Editing board.json by hand: not a documented command form.
