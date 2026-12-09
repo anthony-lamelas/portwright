@@ -276,3 +276,14 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
   - rust_mutation: 31/39 caught (79%), up from 59% before the strengthened checks.
   - rust_coverage: 87.9% of lines, 85.3% of functions.
 - The review ran (session 105). Phase fix_review started at 16:41. No approvals were needed during hardening.
+
+### Report phase (2026-12-09 18:14– UTC)
+
+- Main gates passed: 116,833 calls with no differences; upstream tests 558/558; held-back tests 608/608. plain_replay: 100 sampled calls match.
+- **drop_in failed: `[Errno 13] Permission denied: 'uv'`.** uv was installed only under `/root/.local/bin`, which porter can't reach (`/root` is 0700).
+  - **Decided by the agent:** copied uv to `/usr/local/bin/uv` (an environment fix; porter can run it now). I'll rerun the report phase to repeat the check.
+  - Rejected alternative: set PORTWRIGHT_UV to the root path, which porter still can't execute.
+- **differential_py3.13 failed with 1 kind: `util.shebang_matches(..., '(')` raises `error` in the port vs `re.PatternError` in the original.**
+  - Python 3.13 renamed `re.error` to `re.PatternError`, keeping `re.error` as an alias. The port can't import `re` (the user's Dec 1 ruling), so it raises its own exception class named `error`.
+  - On 3.12 the comparison matches it by name and passes. But `except re.error` in caller code may not catch the port's class on either version.
+  - **Held for the user, not approved:** this ties to the user's re/enum ruling and to exception catchability.
