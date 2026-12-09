@@ -266,3 +266,13 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
   - fuzz passed.
   - Mutation: 22/37 caught (59%, minimum 60%). The same mutants as Dec 1, since it's the same seed. It ran 07:16–11:13.
 - **Strengthening (session 103, about $1.16) was kept:** self_comparison passed with no differences across 116,669 calls to 661 APIs. Cycle 3, the final cycle, started at 12:11 with the strengthened checks.
+
+### Hardening finished (2026-12-09 16:41 UTC)
+
+- **Cycle 3:**
+  - long3 first found 6 kinds: GobbleFilter (2), `_fn_matches` with a lone surrogate, and RawTokenLexer on corrupt bz2/gzip input (3). Debugger round fix-long3-1 fixed them all.
+  - long3 then passed: 363,961 calls, no differences; upstream tests 558/558; held-back tests 608/608.
+  - fuzz passed.
+  - rust_mutation: 31/39 caught (79%), up from 59% before the strengthened checks.
+  - rust_coverage: 87.9% of lines, 85.3% of functions.
+- The review ran (session 105). Phase fix_review started at 16:41. No approvals were needed during hardening.
