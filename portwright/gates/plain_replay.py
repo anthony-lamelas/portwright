@@ -38,12 +38,8 @@ json.dump(outcomes, open({results!r}, "w"))
 SHOWN = 5
 
 
-def plain_replay_gate(site: str | Path, module: str, samples: list[dict], *, python: str | None = None,
-                      timeout: float = 600.0) -> GateResult:
-    """Pass if every sampled call gives the original's outcome when nothing compares it."""
-    if not samples:
-        return GateResult("plain_replay", True, "no calls to replay", {"calls": 0})
-    site = str(Path(site).resolve())
+def _replay(site: str, module: str, samples: list[dict], python: str | None, timeout: float):
+    """Run ``samples`` through ``module`` at ``site`` in a plain interpreter: (outcomes, None) or (None, output)."""
     with isolation.scratch("portwright-replay-") as scratch:
         scratch = Path(scratch)
         (scratch / "samples.json").write_text(json.dumps(samples))
@@ -58,18 +54,54 @@ def plain_replay_gate(site: str | Path, module: str, samples: list[dict], *, pyt
             cwd=scratch, read=[site], env={}, timeout=timeout, harness=False,
         )
         if done.returncode != 0 or not results.exists():
-            return GateResult("plain_replay", False, f"the replay didn't finish (exit {done.returncode})",
-                              {"output": (done.stdout + done.stderr)[-3000:]})
-        outcomes = json.loads(results.read_text())
+            return None, (done.returncode, (done.stdout + done.stderr)[-3000:])
+        return json.loads(results.read_text()), None
+
+
+def _differs(expected: dict, got: dict):
+    return find_difference(strip_handles(expected), strip_handles(got))
+
+
+def plain_replay_gate(site: str | Path, module: str, samples: list[dict], *, python: str | None = None,
+                      reference: str | Path | None = None, reference_python: str | None = None,
+                      timeout: float = 600.0) -> GateResult:
+    """Pass if every sampled call gives the original's outcome when nothing compares it.
+
+    A sampled call can depend on state earlier calls set (humanize's i18n.activate()
+    changes what every later call returns), and a lone replay can't reproduce that
+    (#221). Given the original's ``reference`` site, every sample is first replayed
+    through the original the same way, and only the calls the original itself
+    reproduces alone are held against the port.
+    """
+    if not samples:
+        return GateResult("plain_replay", True, "no calls to replay", {"calls": 0})
+    site = str(Path(site).resolve())
+    stateful = 0
+    if reference is not None:
+        originals, failure = _replay(str(Path(reference).resolve()), module, samples, reference_python or python, timeout)
+        if failure:
+            return GateResult("plain_replay", False, f"the original's replay didn't finish (exit {failure[0]})",
+                              {"output": failure[1]})
+        kept = [sample for sample, outcome in zip(samples, originals) if not _differs(sample["outcome"], outcome)]
+        stateful = len(samples) - len(kept)
+        samples = kept
+        if not samples:
+            return GateResult("plain_replay", True, f"no calls to replay: all {stateful} depend on earlier calls",
+                              {"calls": 0, "stateful": stateful})
+    outcomes, failure = _replay(site, module, samples, python, timeout)
+    if failure:
+        return GateResult("plain_replay", False, f"the replay didn't finish (exit {failure[0]})", {"output": failure[1]})
     differences = []
     for sample, outcome in zip(samples, outcomes):
-        found = find_difference(strip_handles(sample["outcome"]), strip_handles(outcome))
+        found = _differs(sample["outcome"], outcome)
         if found:
             where, expected, got = found
             differences.append(f"{sample['target']} differs at {where} outside the comparison: "
                                f"original {str(expected)[:200]}, port {str(got)[:200]}")
+    skipped = f"; {stateful} that depend on earlier calls skipped" if stateful else ""
     if differences:
         return GateResult("plain_replay", False,
-                          f"{len(differences)} of {len(samples)} calls behave differently outside the comparison",
-                          {"differences": differences[:SHOWN], "calls": len(samples)})
-    return GateResult("plain_replay", True, f"{len(samples)} sampled calls match outside the comparison", {"calls": len(samples)})
+                          f"{len(differences)} of {len(samples)} calls behave differently outside the comparison{skipped}",
+                          {"differences": differences[:SHOWN], "calls": len(samples), "stateful": stateful})
+    return GateResult("plain_replay", True, f"{len(samples)} sampled calls match outside the comparison{skipped}",
+                      {"calls": len(samples), "stateful": stateful})

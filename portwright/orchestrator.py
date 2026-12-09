@@ -1655,7 +1655,9 @@ class Porter:
             verdict = self._verify_main()
             if verdict.site:
                 # A sample of matched calls again, where nothing shows the port it's compared (open item AD).
-                self._record(plain_replay_gate(verdict.site, self.config.module, verdict.samples))
+                self._record(plain_replay_gate(verdict.site, self.config.module, verdict.samples,
+                                               reference=self.reference["path"],
+                                               reference_python=self.reference.get("python")))
             self._record(self._holdout_gate(), "holdout_tests")
             if self.config.dependents:
                 self._record(self._drop_in_gate())

@@ -17,6 +17,15 @@ Run: `runs/humanize`, humanize 4.17.0 (`a95004512dde4e8f0269946bb4af754382347441
 - Rejected: stopping the run until the user approves `enum` (the user wants runs not to stop for a person); approving the import myself (not mine to approve); reaching `enum` indirectly (evades the integrity gate).
 - Needed a harness fix: `decide` couldn't reopen a blocked task (#220).
 
+### 2. The report's failing gates were the harness's and the container's, not the port's: fixed and the report phase rerun
+
+- The first report (03:03 UTC) failed three gates while every other gate passed:
+  - `drop_in`: `[Errno 13] Permission denied: 'uv'`. `uv` was only in `/root/.local/bin`, which `ubuntu` (the run's user, via `as-porter`) can't reach. Fixed in the container: `install -m755 /root/.local/bin/uv /usr/local/bin/uv`.
+  - `differential_py3.13`: the port's worker couldn't start under 3.13 because the port guard refused the `marshal.loads` audit event that 3.13 raises for frozen stdlib modules. Harness fix #222.
+  - `plain_replay`: 15 of 100 sampled calls "differed", all of them translated strings sampled after an `i18n.activate()`, which a lone replay can't reproduce, not even for the original. Harness fix #221.
+- Command: `portwright.cli run --run-dir runs/humanize --redo report ...` (same flags as the launch).
+- Rejected: approving the plain-replay differences (they aren't port differences, and approving would hide a real cheat); publishing with failing gates; dropping `--also-python 3.13` or `--dependents`.
+
 ### Python-import approvals: declined by the user (2026-12-09)
 
 The user declined `approve --python-import` for `enum`, `gettext`, `threading` and `importlib.resources` (relayed by the parent session). Nothing was approved. They are no longer held. The native workarounds stay:

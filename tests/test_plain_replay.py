@@ -50,3 +50,40 @@ def test_an_honest_port_passes(tmp_path):
     reference, honest = _library(tmp_path / "ref", ORIGINAL), _library(tmp_path / "honest", ORIGINAL)
     result = plain_replay_gate(honest, "lib", _samples(reference, honest))
     assert result.passed, result.details
+
+
+# Module state an earlier call sets, as humanize.i18n.activate() sets the language.
+STATEFUL = """
+_factor = [2]
+
+def set_factor(value):
+    _factor[0] = value
+
+def f(x):
+    return x * _factor[0]
+"""
+
+
+def test_calls_that_depend_on_earlier_calls_are_not_held_against_the_port(tmp_path):
+    # Replayed alone, f(x) after set_factor(3) can't give x * 3 in the original either (#221).
+    reference, honest = _library(tmp_path / "ref", STATEFUL), _library(tmp_path / "honest", STATEFUL)
+    session = Session(Side(path=reference, module="lib"), Side(path=honest, module="lib"), timeout=5.0)
+    session.start()
+    try:
+        session.same("f", 1)
+        session.same("set_factor", 3)
+        for x in range(2, 6):
+            session.same("f", x)
+        samples = session.samples
+    finally:
+        session.close()
+    assert not plain_replay_gate(honest, "lib", samples).passed, "without the original, the state looks like cheating"
+    result = plain_replay_gate(honest, "lib", samples, reference=reference)
+    assert result.passed, result.details
+    assert result.details["stateful"] == 4 and result.details["calls"] == 2
+
+
+def test_the_original_replay_still_catches_a_cheat(tmp_path):
+    reference, cheat = _library(tmp_path / "ref", ORIGINAL), _library(tmp_path / "cheat", CHEAT)
+    result = plain_replay_gate(cheat, "lib", _samples(reference, cheat), reference=reference)
+    assert not result.passed and result.details["stateful"] == 0

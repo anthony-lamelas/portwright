@@ -675,12 +675,22 @@ def install_guard(site):
             frame = frame.f_back
         return False
 
+    import _imp
+
+    get_frozen_object = _imp.get_frozen_object
+
     def loading_from_roots():
         frame = getframe(2)
         for _ in range(12):
             if frame is None:
                 return False
             code = frame.f_code
+            if code.co_filename == "<frozen importlib._bootstrap>" and code.co_name == "_call_with_frames_removed":
+                # Python 3.13 raises marshal.loads for the standard library's frozen modules
+                # too (importlib.machinery, os, ...). They're built into the interpreter, so
+                # the only code this can load is the standard library's own (#222).
+                if frame.f_locals.get("f") is get_frozen_object:
+                    return True
             if code.co_filename == "<frozen importlib._bootstrap_external>" and code.co_name == "get_code":
                 local = frame.f_locals
                 return any(under_roots(local.get(key)) for key in ("source_path", "bytecode_path", "path"))

@@ -153,3 +153,28 @@ def test_probe():
 '''.replace("from portwright.compare import same", "from portwright.compare import PythonExpression, same"))
     run = run_checks(checks, reference, port, max_examples=5, seed=1)
     assert not run.divergences and run.exit_status == 0, json.dumps(run.divergences)[:1500] + run.output[-1500:]
+
+
+@pytest.mark.parametrize("version", ["3.12", "3.13"])
+def test_the_guard_lets_the_standard_librarys_frozen_modules_load(tmp_path, version):
+    # Python 3.13 raises marshal.loads for frozen modules such as importlib.machinery,
+    # which the package root imports, so every 3.13 worker failed to start (#222).
+    python = shutil.which(f"python{version}")
+    if python is None:
+        pytest.skip(f"Python {version} isn't installed")
+    program = textwrap.dedent(f'''
+        import importlib.util, marshal, sys
+        spec = importlib.util.spec_from_file_location("w", {str(REPO / "portwright" / "compare" / "worker.py")!r})
+        worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(worker)
+        blob = marshal.dumps(compile("1", "x", "eval"))
+        worker.install_guard({str(tmp_path)!r})
+        import __phello__  # frozen, and not loaded at startup
+        try:
+            marshal.loads(blob)
+        except PermissionError:
+            print("refused")
+    ''')
+    done = __import__("subprocess").run([python, "-I", "-c", program], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip().endswith("refused")
