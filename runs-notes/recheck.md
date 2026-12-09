@@ -83,6 +83,23 @@ The earlier audit's protocol-probe failures (copying a Match, pickling a Pattern
 | plain_replay, holdout_tests, differential_py3.13, rust_mutation | not run: the port can't be built until integrity passes |
 | fuzz | PASS: no crashes in 43 targets |
 
+### isodate: 10 of 13 pass
+
+| Gate | Result |
+|---|---|
+| self_comparison | FAIL: APIs never called: `version.__version_tuple__`, `version.version`, `version.version_tuple` (the build-generated `version.py`, which the checks don't touch) |
+| coverage | PASS: 97.8% |
+| canaries | PASS: 139/144 planted bugs (97%) |
+| integrity, rust_quality, license, build | PASS |
+| differential | FAIL: 4 kinds of difference; the public-surface check finds `ISO8601_PERIOD_REGEX`, `STRF_DT_MAP` and `STRF_D_MAP` missing from the port and `TIME_REGEX_CACHE` a different kind of object |
+| plain_replay | PASS: no calls to replay |
+| holdout_tests | PASS: 278/280 (the 2 failures use private internals or mocks) |
+| differential_py3.13 | FAIL: 165 kinds of difference: the vendored pc_re's keyword-argument error wording differs from 3.13's ("got an unexpected keyword argument"), docstrings differ by 3.13's dedent, and the same surface gaps |
+| fuzz | PASS: no crashes in 10 targets |
+| rust_mutation | PASS: 33/33 Rust mutants caught; 7 not viable |
+
+The 3.13 wording belongs to pc_re, which isodate vendors: pc_re's fix comes first, then isodate's copy is refreshed. dateutil vendors pc_re too, on another session's branch; noted here, not changed.
+
 ## Decided by the agent
 
 - **Re-gates run with 3 GB per gate container** (`KEEP=PORTWRIGHT_GATE_MEMORY PORTWRIGHT_GATE_MEMORY=3g runs-notes/launch.sh NAME --regate`, keepalive started with the same). The gate pool is 40% of RAM (6.2 GB here) and the default gate is 6 GB, so only one gate container ran on the machine at a time: eight re-gates queued behind it with the load near 1 on 4 cores, and no agents run during a re-gate to use the other 60%. With 3 GB two gates run at once. Rejected: keeping 6 GB (re-gates were taking about 3 hours of queueing per gate round, and container restarts kept discarding them); 2 GB (three at once, but the PyO3 builds and the canary workers are more likely to hit the limit). A gate that fails with exit 137 or "Killed" is re-run at 6 GB before it counts.
