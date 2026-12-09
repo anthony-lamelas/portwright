@@ -1189,11 +1189,15 @@ class Porter:
         last rejected work may already pass. Check it before paying for a session."""
         previous = task.get("gate_basis")
         workspace = self.workspaces.worktrees / task_id
-        if previous is None or previous == self._gate_basis() or not workspace.exists():
+        retried = task.get("regate")  # `portwright.cli retry` after a harness fix (#133)
+        if retried:
+            self.board.note(task_id, regate=None)
+        if not retried and (previous is None or previous == self._gate_basis()):
             return None
-        if not self.workspaces.changed_since_branch(workspace):
+        if not workspace.exists() or not self.workspaces.changed_since_branch(workspace):
             return None
-        self._log(f"  {task_id}: a person's ruling changed its gate since the last rejection; checking that work again first")
+        reason = "it was retried after a harness fix" if retried else "a person's ruling changed its gate since the last rejection"
+        self._log(f"  {task_id}: {reason}; checking that work again first")
         # Not a seed any agent session will see: the next attempt is gated on seed + attempts + 1.
         return self._merge_task(task_id, workspace, self.config.seed + 100_000 + task["attempts"])
 

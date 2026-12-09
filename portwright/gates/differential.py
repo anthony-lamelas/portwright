@@ -62,13 +62,19 @@ def run_checks(
     # such as a copy of the original with a planted bug, runs as before.
     port = None
     read = [checks_dir, reference["path"], candidate["path"]]
-    if is_built_port(candidate["path"]) and candidate["path"] != reference["path"]:
-        candidate["guard"] = True
-        if isolation.enabled():
-            port = isolation.PortHost(candidate["path"], candidate["module"], isolation.python("python3", python_version))
-            candidate["connect"] = isolation.PORT_SOCKET
-            read = [checks_dir, reference["path"]]
     with isolation.scratch("portwright-checks-") as scratch:
+        # Files the checks write with tempfile go here, where the port's container can
+        # read them at the same path; its own /tmp is empty (#133). Results and config
+        # stay outside it, out of the port's sight.
+        shared = Path(scratch) / "tmp"
+        shared.mkdir()
+        if is_built_port(candidate["path"]) and candidate["path"] != reference["path"]:
+            candidate["guard"] = True
+            if isolation.enabled():
+                port = isolation.PortHost(candidate["path"], candidate["module"], isolation.python("python3", python_version),
+                                          shared=shared)
+                candidate["connect"] = isolation.PORT_SOCKET
+                read = [checks_dir, reference["path"]]
         results = Path(scratch) / "results.json"
         config = Path(scratch) / "config.json"
         config.write_text(
@@ -94,7 +100,7 @@ def run_checks(
         ]
         if stop_at_first:
             command.append("-x")
-        env = {"PORTER_CONFIG": str(config), "PYTHONPATH": str(REPO_ROOT)}
+        env = {"PORTER_CONFIG": str(config), "PYTHONPATH": str(REPO_ROOT), "TMPDIR": str(shared)}
         try:
             done = isolation.run(
                 command, cwd=scratch, env=env, timeout=run_timeout,

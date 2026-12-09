@@ -153,3 +153,28 @@ def test_probe():
 '''.replace("from portwright.compare import same", "from portwright.compare import PythonExpression, same"))
     run = run_checks(checks, reference, port, max_examples=5, seed=1)
     assert not run.divergences and run.exit_status == 0, json.dumps(run.divergences)[:1500] + run.output[-1500:]
+
+
+def test_files_a_check_writes_to_its_temporary_directory_reach_the_port(where):
+    """markdown's checks write test files with tempfile and pass their paths (#133).
+
+    The port's container couldn't see the checks' /tmp, so the port found no files
+    and every such call differed from the original.
+    """
+    reader = "def f(path):\n    return open(path).read()\n"
+    reference, port, checks = _setup(where, "tmpfiles", reader)
+    (Path(reference["path"]) / "toy" / "__init__.py").write_text(reader)
+    (checks / "test_toy.py").write_text('''
+import os, tempfile
+from portwright.compare import same
+
+def test_reads_a_file_the_check_wrote():
+    folder = tempfile.mkdtemp(prefix="probe-")
+    path = os.path.join(folder, "in.txt")
+    with open(path, "w") as handle:
+        handle.write("hello")
+    same("f", path)
+''')
+    run = run_checks(checks, reference, port, max_examples=5, seed=1)
+    assert run.stats.get("f", {}).get("returned"), run.output[-2000:]
+    assert not run.divergences and run.exit_status == 0, json.dumps(run.divergences)[:1500] + run.output[-1500:]

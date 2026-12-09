@@ -90,3 +90,42 @@ def test_the_guard_lets_importlib_metadata_load_but_still_refuses_forward_refs()
     done = subprocess.run([sys.executable, "-c", script], cwd=REPO, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr[-2000:]
     assert done.stdout.strip() == "refused"
+
+
+def test_retry_reopens_a_blocked_task_whose_work_is_then_gated_first(tmp_path):
+    """After a harness fix (#133): fresh attempts, and the last work is gated before any session."""
+    control = tmp_path / "control"
+    control.mkdir()
+    (control / "board.json").write_text(json.dumps({"tasks": {
+        "inline": {"apis": ["dequote"], "depends_on": [], "notes": "", "status": "blocked", "attempts": 5,
+                   "failure": "gave up after 5 attempts", "claim": None, "gate_basis": "same"},
+        "toc": {"apis": ["T"], "depends_on": [], "notes": "", "status": "pending", "attempts": 0,
+                "failure": "", "claim": None}}}))
+    (control / "run.json").write_text(json.dumps({"stopped": "tasks not finished", "phases_done": ["report"]}))
+    assert cli.main(["retry", "--run-dir", str(tmp_path), "--task", "inline", "--reason", "checks' temp files now reach the port"]) == 0
+    board = TaskBoard(control / "board.json")
+    inline = board.tasks()["inline"]
+    assert inline["status"] == "pending" and inline["attempts"] == 0 and inline["regate"]
+    assert "retried after a harness fix" in (control / "human_decisions.md").read_text()
+    assert json.loads((control / "run.json").read_text())["stopped"] is None
+    try:
+        cli.main(["retry", "--run-dir", str(tmp_path), "--task", "toc", "--reason", "x"])
+    except SystemExit as stop:
+        assert "isn't blocked" in str(stop)
+    else:
+        raise AssertionError("retried a task that wasn't blocked")
+
+    # The gate basis is unchanged, yet the retried work is gated again, once.
+    worktree = tmp_path / "worktrees" / "inline"
+    worktree.mkdir(parents=True)
+    gated = []
+    fake = types.SimpleNamespace(
+        board=board, config=types.SimpleNamespace(seed=0), _log=lambda text: None,
+        _gate_basis=lambda: "same",
+        workspaces=types.SimpleNamespace(worktrees=tmp_path / "worktrees", changed_since_branch=lambda path: True),
+        _merge_task=lambda task_id, workspace, seed: gated.append(task_id) or "result",
+    )
+    regate = types.MethodType(Porter._regate_after_ruling, fake)
+    assert regate("inline", board.tasks()["inline"]) == "result"
+    assert regate("inline", board.tasks()["inline"]) is None
+    assert gated == ["inline"]

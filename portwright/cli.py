@@ -306,6 +306,28 @@ def command_defer(options) -> int:
     return 0
 
 
+def command_retry(options) -> int:
+    """Give a blocked task fresh attempts after a harness fix (#133).
+
+    Its last rejected work is gated again first, on the fixed harness, before any new
+    agent session; the run's state otherwise stays as it was.
+    """
+    run_dir = Path(options.run_dir).resolve()
+    board = JsonStore(run_dir / "control" / "board.json")
+    tasks = board.read().get("tasks", {})
+    if options.task not in tasks:
+        sys.exit(f"no task {options.task!r}; tasks are {', '.join(tasks)}")
+    if tasks[options.task]["status"] != "blocked":
+        sys.exit(f"{options.task} isn't blocked ({tasks[options.task]['status']}); nothing to retry")
+    board.update(lambda data: data["tasks"][options.task].update(status="pending", attempts=0, claim=None, regate=True))
+    decisions = run_dir / "control" / "human_decisions.md"
+    with decisions.open("a", encoding="utf-8") as handle:
+        handle.write(f"- Task {options.task}: retried after a harness fix. {options.reason.strip()}\n")
+    _reopen_stopped(JsonStore(run_dir / "control" / "run.json"))
+    print(f"{options.task}: back in the queue; its last work is gated again first")
+    return 0
+
+
 def command_keepalive(options) -> int:
     """Watch a run and bring it back after a container restart (#116)."""
     from portwright import keepalive
@@ -394,6 +416,11 @@ def main(argv=None) -> int:
     defer.add_argument("--reason", required=True, help="why; agents see it")
     defer.add_argument("apis", nargs="+")
     defer.set_defaults(handler=command_defer)
+    retry = commands.add_parser("retry", help="give a blocked task fresh attempts after a harness fix")
+    retry.add_argument("--run-dir", required=True)
+    retry.add_argument("--task", required=True)
+    retry.add_argument("--reason", required=True, help="the harness fix; agents see it")
+    retry.set_defaults(handler=command_retry)
     keep = commands.add_parser("keepalive", help="relaunch a run that died in a container restart, for up to --minutes")
     keep.add_argument("--run-dir", required=True)
     keep.add_argument("--minutes", type=float, default=110,

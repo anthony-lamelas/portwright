@@ -51,10 +51,13 @@ class PortHost:
     for everything; here there is nothing to load.
     """
 
-    def __init__(self, site: str | Path, module: str, python: str = "python3"):
+    def __init__(self, site: str | Path, module: str, python: str = "python3", shared: str | Path | None = None):
         self.site = Path(site).resolve()
         self.module = module
         self.python = python
+        # The checks' temporary directory, read-only at its host path: checks pass the
+        # paths of files they write there, and the original sees them (#133).
+        self.shared = Path(shared).resolve() if shared is not None else None
 
     def docker(self, name, sockets, memory, heartbeat_mount, heartbeat, timeout) -> list[str]:
         command = [
@@ -73,6 +76,7 @@ class PortHost:
             "--user", f"{os.getuid()}:{os.getgid()}", "-w", "/",
             *env,
             *_mount(self.site, "ro"),
+            *(_mount(self.shared, "ro") if self.shared is not None else []),
             "-v", f"{COMPARE_DIR / 'worker.py'}:/portwright-compare/worker.py:ro",
             "-v", f"{COMPARE_DIR / 'worker_host.py'}:/portwright-compare/worker_host.py:ro",
             "-v", f"{sockets}:{PORT_SOCKET_DIR}:rw",
