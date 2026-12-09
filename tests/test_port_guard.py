@@ -215,3 +215,28 @@ def test_the_guard_lets_python_3_13_import_frozen_standard_modules():
         )
         assert done.returncode == 0, done.stderr[-2000:]
         assert done.stdout.split() == ["refused", "refused"], (python, done.stdout)
+
+
+def test_the_port_can_write_files_into_the_checks_temporary_directory(where):
+    """markdown's `Markdown.convertFile(input, output)` writes its output to a path the
+    check made with tempfile. The port's container saw that folder read-only, so every
+    call raised where the original returned, and ext_extra blocked (#139)."""
+    writer = (
+        "def f(path, text):\n"
+        "    with open(path, 'w') as handle:\n"
+        "        handle.write(text)\n"
+        "    return open(path).read()\n"
+    )
+    reference, port, checks = _setup(where, "tmpwrites", writer)
+    (Path(reference["path"]) / "toy" / "__init__.py").write_text(writer)
+    (checks / "test_toy.py").write_text('''
+import os, tempfile
+from portwright.compare import same
+
+def test_writes_a_file_beside_the_checks_input():
+    folder = tempfile.mkdtemp(prefix="probe-")
+    same("f", os.path.join(folder, "out.html"), "<p>hi</p>")
+''')
+    run = run_checks(checks, reference, port, max_examples=5, seed=1)
+    assert run.stats.get("f", {}).get("returned"), run.output[-2000:]
+    assert not run.divergences and run.exit_status == 0, json.dumps(run.divergences)[:1500] + run.output[-1500:]

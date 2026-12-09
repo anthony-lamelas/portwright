@@ -160,3 +160,13 @@ The parent session reported that main now carries harness fix #137: without it, 
 - Check: `as-porter .venv/bin/python -m pytest -q tests/test_port_guard.py tests/test_deferred_judging.py`: 16 passed.
 - Rejected: taking main's `worker.py` wholesale, as the relay suggested. It would have dropped #130 and brought back the `importlib.metadata` refusal that poisoned markdown's worker. Also rejected: waiting until the report phase to merge, which would mean stopping a live run.
 - Then `portwright-start-docker` and the command in `/home/user/run-markdown.sh`, without `--redo`, and keepalive again.
+
+## 18. ext_extra blocked on harness bug #139, retried
+
+The run stopped at 09:06 UTC with ext_extra blocked after five attempts (61 sessions, about $39.06 at API rates). Every other task had merged: ext_footnotes (95% new-code line coverage), ext_code (93%), ext_md_in_html (99%), ext_toc (94%) and ext_misc (96%). Each rejection was dominated by 250+ calls to `Markdown.convertFile(input, output, ...)` that returned in the original and raised in the port. Debuggers a4 and a5 reported that their previews found no differences at all.
+
+- Cause: my #133 fix mounted the checks' tempfile folder into the port's container read-only. convertFile could read the `in.md` the check wrote, but couldn't write `out.html` beside it. The agents' previews run the port in-process, without that container, so they couldn't see it.
+- Fix: `isolation.PortHost` mounts the folder read-write. The checks' results and config stay outside it, so the port still can't reach them. New test `test_the_port_can_write_files_into_the_checks_temporary_directory`; it failed before the change with exactly this difference. `tests/test_port_guard.py` and `tests/test_isolation.py`: 20 passed. Logged as harness issue #139 (#136–#138 are reserved on main).
+- Command: `as-porter .venv/bin/python -m portwright.cli retry --run-dir runs/markdown --task ext_extra --reason "Harness bug #139: ..."`, then the command in `/home/user/run-markdown.sh`, without `--redo`, and keepalive again. The run regates attempt 5's work before starting any new agent session.
+- Rejected: approving the convertFile differences (they are a harness artifact, and approving them would hide a real convertFile bug); `--redo port` (it would throw away merged work); hand-editing board.json.
+- Still to check after the regate: the single `Markdown.build_extension(None, 'markdown.extensions.footnotes', {'BACKLINK_TITLE': '{:>5}'})` difference, and the 9 kinds the failure text cut off. If any of them is real, it's the port's job.

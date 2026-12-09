@@ -76,7 +76,10 @@ class PortHost:
             "--user", f"{os.getuid()}:{os.getgid()}", "-w", "/",
             *env,
             *_mount(self.site, "ro"),
-            *(_mount(self.shared, "ro") if self.shared is not None else []),
+            # Read-write: the port must be able to write where the checks ask, as
+            # markdown's convertFile does (#139). Only the checks' tempfile folder is
+            # here; their results and config are outside it.
+            *(_mount(self.shared, "rw") if self.shared is not None else []),
             "-v", f"{COMPARE_DIR / 'worker.py'}:/portwright-compare/worker.py:ro",
             "-v", f"{COMPARE_DIR / 'worker_host.py'}:/portwright-compare/worker_host.py:ro",
             "-v", f"{sockets}:{PORT_SOCKET_DIR}:rw",
