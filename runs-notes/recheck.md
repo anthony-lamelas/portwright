@@ -18,7 +18,20 @@ and `pycompat/ports/pc_re`, `pc_format`, `pc_unicode`, `pc_datetime`.
 
 ## Re-gate before any fix (Python 3.12 and 3.13, every current gate)
 
-(filled in as the re-gates finish)
+Each port's full results are in `runs/recheck-NAME/control/regate.json` (not committed; the run dirs stay local).
+
+### pc_format: 4 of 9 pass
+
+| Gate | Result |
+|---|---|
+| self_comparison | PASS: no differences across 28858 calls to 13 APIs (14 calls not compared: the original timed out or crashed) |
+| coverage | PASS: 99.2% |
+| canaries | PASS: 42/42 hand-written planted bugs |
+| integrity | FAIL: `Cargo.toml: strict bindings must build against the harness's PyO3: [patch.crates-io] pyo3 = { path = "/opt/pyo3-strict" }` |
+| plain_replay, holdout_tests, differential_py3.13, rust_mutation | not run: the port can't be built until integrity passes |
+| fuzz | PASS: no crashes in 13 targets, 120 s each |
+
+The one real failure is the strict-PyO3 rule added after this port was made (#120-era strict bindings). Everything that needs a built port waits on it.
 
 ## Decided by the agent
 
