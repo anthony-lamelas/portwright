@@ -273,6 +273,10 @@ def canon(value, handles, depth=0, seen=()):
         return {"t": "timedelta", "v": [value.days, value.seconds, value.microseconds]}
     if kind is type:
         return {"t": "class", "v": _class_name(value)}
+    if isinstance(value, types.ModuleType):
+        # A module's repr names the file it was loaded from, which is wherever the
+        # original was checked out; a compiled port's submodule has none (dateutil, #113).
+        return {"t": "module", "v": _safe(lambda m: m.__name__, value), "handle": handles.add(value)}
     if isinstance(value, BaseException):
         return {"t": "exception", "v": _describe_exception(value, depth, seen)}
     if _is_iterator(value):
@@ -548,18 +552,13 @@ def run_request(request, module, handles):
     try:
         args = [decode(item, handles) for item in request.get("args", [])]
         kwargs = {key: decode(item, handles) for key, item in request.get("kwargs", {}).items()}
-    except Exception as exc:
-        # An input that can't be built, such as a Python expression using a module
-        # the port hasn't written yet, used to kill the worker, so a difference said
-        # only "crashed". It stays a crash, with the reason kept (#110).
-        return {"kind": "crashed", "input_error": _describe_exception(exc)}
-    # The inputs as built, before the call can change them. Inputs from Python
-    # expressions that use the library can already differ between the sides (#112).
-    try:
-        inputs = {"args": [canon(item, handles) for item in args],
-                  "kwargs": {key: canon(item, handles) for key, item in kwargs.items()}}
-    except Exception:
-        inputs = None
+    except BaseException as exc:
+        # A check's argument expression failed here, before the target was reached:
+        # dateutil's tz checks build tzinfo arguments with gettz, which a later task
+        # ports. The worker used to die on it, and the call counted as a crash of
+        # the API being called (#115).
+        return {**_describe_exception(exc), "kind": "bad_argument", "args_after": [], "kwargs_after": {},
+                "stdout": "", "warnings": []}
     captured = io.StringIO()
     outcome = {}
     with contextlib.redirect_stdout(captured), warnings.catch_warnings(record=True) as caught:
@@ -583,7 +582,6 @@ def run_request(request, module, handles):
         if request["op"] == "call":
             # Calls that construct a class get a subclass probe too (Session._probe).
             outcome["called_class"] = isinstance(target, type)
-    outcome["inputs"] = inputs
     outcome["args_after"] = [canon(item, handles) for item in args]
     outcome["kwargs_after"] = {key: canon(item, handles) for key, item in kwargs.items()}
     outcome["stdout"] = captured.getvalue()

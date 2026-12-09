@@ -34,17 +34,26 @@ def environment() -> dict[str, str]:
     return {**keep, "PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/nonexistent", "LC_ALL": "C.UTF-8"}
 
 
-# How much of a dead worker's last output reaches the comparison.
-CRASH_DETAIL_CHARS = 2000
+STDERR_KEPT = 4000
+
+
+def _drain(stream, kept: bytearray) -> None:
+    """Keep the end of what the worker writes to stderr, without letting it block."""
+    for chunk in iter(lambda: stream.read1(65536), b""):
+        kept += chunk
+        del kept[:-STDERR_KEPT]
 
 
 def serve(connection: socket.socket, module: str, path: str) -> None:
     with connection, tempfile.TemporaryFile() as errors:
         process = subprocess.Popen(
             [sys.executable, "-I", WORKER, "--module", module, "--path", path, "--guard"],
-            stdin=connection.fileno(), stdout=connection.fileno(), stderr=errors,
+            stdin=connection.fileno(), stdout=connection.fileno(), stderr=subprocess.PIPE,
             cwd=path, env=environment(),
         )
+        kept = bytearray()
+        drain = threading.Thread(target=_drain, args=(process.stderr, kept), daemon=True)
+        drain.start()
         watch = select.poll()
         # POLLRDHUP reports the other end hanging up without taking the worker's input.
         watch.register(connection.fileno(), select.POLLRDHUP | select.POLLHUP | select.POLLERR)
@@ -55,25 +64,17 @@ def serve(connection: socket.socket, module: str, path: str) -> None:
                 hung_up = True
                 break
         process.wait()
-        if not hung_up:
-            report_crash(connection, process.returncode, errors)
-
-
-def report_crash(connection: socket.socket, returncode: int, errors) -> None:
-    """Answer the pending request for a worker that died on its own.
-
-    Only "crashed" reached the comparison before, so pygments' debuggers chased crashes
-    whose panic message nobody could see (#133). The last of the worker's stderr
-    (a Rust panic, a faulthandler traceback) goes with it.
-    """
-    errors.seek(0, os.SEEK_END)
-    errors.seek(max(0, errors.tell() - 4 * CRASH_DETAIL_CHARS))
-    detail = errors.read().decode("utf-8", "replace")[-CRASH_DETAIL_CHARS:]
-    message = {"kind": "crashed", "returncode": returncode, "detail": detail}
-    try:
-        connection.sendall(json.dumps(message).encode() + b"\n")
-    except OSError:
-        pass  # the comparison already hung up
+        drain.join(timeout=5)
+        if not hung_up and process.returncode != 0:
+            # The worker died on its own, as a Rust abort or a crash does. Say how, in place
+            # of the reply it never sent: through the socket the comparison can't see the
+            # exit status or stderr, and debuggers were left guessing at "crashed" (#305).
+            report = {"kind": "crashed", "returncode": process.returncode,
+                      "stderr": kept.decode("utf-8", "replace")[-STDERR_KEPT:]}
+            try:
+                connection.sendall(json.dumps(report).encode() + b"\n")
+            except OSError:
+                pass
 
 
 def main(argv: list[str] | None = None) -> int:

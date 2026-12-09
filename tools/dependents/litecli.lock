@@ -1,0 +1,13 @@
+# Exact versions for litecli 1.17.1's tests, without sqlparse (the original or the port is installed separately).
+# Regenerate with: python tools/dependents/run.py --lib sqlparse --lock
+cli-helpers==2.15.5
+click==8.5.1
+configobj==5.0.9
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+prompt-toolkit==3.0.53
+pygments==2.21.0
+pytest==9.2.0
+tabulate==0.10.0
+wcwidth==0.9.5

@@ -1,0 +1,3 @@
+This is an experimental, unofficial Rust port of humanize (https://github.com/python-humanize/humanize), at commit a95004512dde4e8f0269946bb4af754382347441.
+It isn't affiliated with or endorsed by the original authors.
+The original's license is in LICENSE.upstream.

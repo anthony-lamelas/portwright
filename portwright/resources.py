@@ -266,6 +266,22 @@ class Heartbeat:
         self.path.unlink(missing_ok=True)
 
 
+def fresh_heartbeat(folder: str | Path, interval: float = HEARTBEAT_SECONDS) -> "Heartbeat":
+    """A heartbeat file of this orchestrator's own, after deleting earlier runs' files.
+
+    An orchestrator killed with SIGKILL (here, by runuser's reply to SIGTERM) leaves its
+    file behind, and its gate containers carry no run label, so the startup cleanup
+    misses them. With one shared file the resumed run kept touching it, and those
+    containers ran on to their 30-minute limit (dateutil, #114). Their file is deleted
+    here, so their watchdogs end them within a poll.
+    """
+    folder = Path(folder)
+    if folder.is_dir():
+        for old in folder.glob("beat*"):
+            old.unlink(missing_ok=True)
+    return Heartbeat(folder / f"beat-{os.getpid()}-{time.time_ns()}", interval=interval)
+
+
 def heartbeat_path() -> Path | None:
     configured = os.environ.get(HEARTBEAT_ENV)
     return Path(configured) if configured else None

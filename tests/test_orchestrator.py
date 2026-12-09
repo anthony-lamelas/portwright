@@ -328,7 +328,7 @@ def test_the_arbiter_accepts_a_librarys_domain_review_so_the_run_doesnt_stop(sou
 
 
 def test_a_failed_optional_conformance_gate_is_not_a_match():
-    """#140: drop_in, plain_replay and differential_pyX failures used to leave the result at "matched"."""
+    """#405: drop_in, plain_replay and differential_pyX failures used to leave the result at "matched"."""
     passing = {name: {"passed": True, "summary": "ok"} for name in ("main_integrity", "main_rust_quality", "main_license", "main_build", "main_differential", "main_upstream_tests", "holdout_tests", "fuzz")}
     state = {"stopped": None, "gates": dict(passing, performance={"passed": False, "summary": "the agent changed nothing"})}
     assert verdict(state)[0] == "matched on what was tested"

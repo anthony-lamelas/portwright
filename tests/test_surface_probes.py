@@ -192,3 +192,33 @@ def test_names_a_submodule_imports_from_elsewhere_arent_its_surface(tmp_path):
     assert "surface sub.CONST missing" in found, "a name the submodule defines is still required"
     assert not any(name.startswith(("surface sub.ROUND_FLOOR", "surface sub.Thing")) for name in found)
     assert "surface Thing missing" not in found, "the package's own re-export is still its surface"
+
+
+def test_a_probe_difference_is_saved_as_the_call_that_led_to_it(compare):
+    """dateutil saved "isoparser [round trip]" with no arguments; replayed alone it only
+    raised, so self_comparison discarded every strengthened check as rarely returning."""
+    port = PORT.replace("def __new__(cls, fmt, extra=None):\n            self = object.__new__(cls)\n            self.fmt = fmt\n            return self",
+                        "def __init__(self, fmt, extra=None):\n            self.fmt = fmt")
+    session = compare(ORIGINAL, port)
+    with pytest.raises(Divergence, match=r"Parser \[round trip\]"):
+        session.same("make", "a")
+    saved = [entry["input"] for entry in session.divergences.values() if "round trip" in entry["example"]]
+    assert saved and all(item["target"] == "make" and len(item["args"]) == 1 for item in saved)
+
+
+def test_saved_probe_targets_are_dropped_from_the_regressions(tmp_path):
+    import json
+
+    from portwright.evaluation import add_regressions, prune_regressions
+
+    path = tmp_path / "regressions.json"
+    path.write_text(json.dumps([
+        {"target": "isoparser [round trip]", "args": [], "kwargs": {}},
+        {"target": "Parser [subclass]", "args": [], "kwargs": {}},
+        {"target": "make", "args": [], "kwargs": {}},
+    ]))
+    assert prune_regressions(tmp_path) == 2
+    assert [item["target"] for item in json.loads(path.read_text())] == ["make"]
+    assert prune_regressions(tmp_path) == 0
+    add_regressions(tmp_path, {})
+    assert [item["target"] for item in json.loads(path.read_text())] == ["make"]

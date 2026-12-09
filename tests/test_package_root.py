@@ -233,3 +233,128 @@ def test_lazy_names_arent_imported_with_the_package(tmp_path):
     site = _package(tmp_path, LAZY_NATIVE)
     seen = _run(site, "import json, sys, pkg\nprint(json.dumps(['pkg.zoneinfo' in sys.modules, pkg.pkg.loads, 'pkg.tz' in sys.modules]))")
     assert seen == [False, [], True]
+
+
+STREAMS_NATIVE = """
+    import types
+    __all__ = ["cli"]
+    _streams = []
+    def __wrapper_use_streams__(getter):
+        _streams.append(getter)
+    def cli():
+        stdin, stdout, stderr, argv = _streams[0]()
+        stdout.write("out:" + stdin.read() + ":" + " ".join(argv[1:]))
+        stderr.write("err")
+"""
+
+
+def test_the_port_reads_the_streams_and_argv_as_they_are_when_called(tmp_path):
+    """sqlparse's test_cli.py swaps sys.stdin, stdout and stderr with capsys and monkeypatch (#129)."""
+    site = _package(tmp_path, STREAMS_NATIVE)
+    seen = _run(site, textwrap.dedent("""
+        import io, json, pkg
+        real = sys.stdout
+        sys.stdin, sys.stdout, sys.stderr = io.StringIO("SELECT 1"), io.StringIO(), io.StringIO()
+        sys.argv = ["sqlformat", "-", "-r"]
+        pkg.cli()
+        out, err = sys.stdout.getvalue(), sys.stderr.getvalue()
+        sys.stdout = real
+        print(json.dumps([out, err, len(pkg.pkg._streams)]))
+    """))
+    assert seen == ["out:SELECT 1:- -r", "err", 1]
+
+
+def test_the_streams_function_holds_no_reference_to_sys(tmp_path):
+    """The bindings may not import sys, which reaches the original library: the function
+    they're given must not hand it over either, by closure, default, globals or the
+    package's namespace."""
+    site = _package(tmp_path, STREAMS_NATIVE)
+    seen = _run(site, textwrap.dedent("""
+        import json, types, pkg
+        getter = pkg.pkg._streams[0]
+        reachable = [getter.__closure__, getter.__defaults__, getter.__kwdefaults__]
+        reachable += list(getter.__globals__.values()) + list(vars(pkg).values())
+        print(json.dumps({
+            "sys": any(value is sys for value in reachable),
+            "modules": any(isinstance(value, dict) and value is sys.modules for value in reachable),
+            "names": sorted(name for name in vars(pkg) if name.startswith("_portwright")),
+            "returns": [type(value).__name__ for value in getter()],
+        }))
+    """))
+    assert seen == {"sys": False, "modules": False, "names": [], "returns": ["TextIOWrapper", "TextIOWrapper", "TextIOWrapper", "list"]}
+
+
+def test_a_port_without_the_hook_gets_nothing(tmp_path):
+    site = _package(tmp_path, NATIVE)
+    assert _run(site, "import json, pkg\nprint(json.dumps(hasattr(pkg.pkg, '__wrapper_use_streams__')))") is False
+
+
+def test_a_resumed_run_brings_an_older_package_root_up_to_date(tmp_path):
+    """A port that got the #122 root gets the streams hook when its run resumes (#129)."""
+    from portwright.scaffold import init_repo
+    from test_orchestration_guards import make_porter
+
+    porter = make_porter(tmp_path)
+    write_scaffold(porter.paths.port, "toy", "toy", "MIT", "https://example.invalid", "abc")
+    root = porter.paths.port / package_root_path(porter.py_crate, "toy")
+    root.write_text(package_root("toy").replace("    use_streams = getattr", "    use_streams = None and getattr"))
+    init_repo(porter.paths.port)
+    porter._log = lambda _: None
+    porter._adopt_package_root()
+    assert root.read_text() == package_root("toy")
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=porter.paths.port, capture_output=True, text=True).stdout
+    assert status == "", "committed on the port's main branch"
+    log = subprocess.run(["git", "log", "--oneline"], cwd=porter.paths.port, capture_output=True, text=True).stdout
+    assert "update the package root" in log
+    porter._adopt_package_root()  # a second resume changes nothing
+    log = subprocess.run(["git", "log", "--oneline"], cwd=porter.paths.port, capture_output=True, text=True).stdout
+    assert log.count("package root") == 1
+
+
+MAIN_NATIVE = """
+    import sys, types
+    __all__ = ["cli"]
+    cli = types.ModuleType("pkg.cli")
+    tool = types.ModuleType("pkg.tool")
+    sys.modules["pkg.cli"] = cli
+    sys.modules["pkg.tool"] = tool
+    def _main():
+        print("main ran")
+        raise SystemExit(3)
+    def _tool():
+        print("tool ran")
+    __wrapper_main__ = {"__main__": _main, "tool": _tool}
+"""
+
+
+def _run_m(site, *args):
+    done = subprocess.run([sys.executable, "-I", "-c",
+                           f"import runpy, sys; sys.path.insert(0, {str(site)!r}); sys.argv = sys.argv[1:]; "
+                           f"runpy._run_module_as_main(sys.argv[0])", *args],
+                          capture_output=True, text=True)
+    return done.returncode, done.stdout.strip(), done.stderr
+
+
+def test_python_dash_m_runs_a_compiled_submodule(tmp_path):
+    """sqlparse's test_script runs `python -m sqlparse.cli --help`: runpy needs the
+    submodule's __spec__ and its loader's get_code(), which compiled submodules lacked (#306)."""
+    site = _package(tmp_path, MAIN_NATIVE)
+    # No entry: the module runs nothing, as a module without a __main__ block.
+    assert _run_m(site, "pkg.cli", "--help")[:2] == (0, "")
+    assert _run_m(site, "pkg.tool")[:2] == (0, "tool ran")
+
+
+def test_python_dash_m_runs_the_package(tmp_path):
+    site = _package(tmp_path, MAIN_NATIVE)
+    assert _run_m(site, "pkg")[:2] == (3, "main ran")
+
+
+def test_importing_main_runs_nothing(tmp_path):
+    site = _package(tmp_path, MAIN_NATIVE)
+    assert _run(site, "import json, pkg.__main__\nprint(json.dumps(pkg.cli.__spec__.name))") == "pkg.cli"
+
+
+def test_without_wrapper_main_the_package_cant_run(tmp_path):
+    site = _package(tmp_path, NATIVE)
+    code, _, err = _run_m(site, "pkg")
+    assert code == 1 and "pkg.__main__" in err

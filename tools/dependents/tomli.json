@@ -1,0 +1,34 @@
+{
+ "lib": "tomli",
+ "import_name": "tomli",
+ "distribution": "tomli",
+ "python": "3.12.14",
+ "port": "ports/tomli",
+ "original": {
+  "git": "https://github.com/hukkin/tomli",
+  "commit": "a2a578949199336ebc3884eeba4aede87da41ef2"
+ },
+ "module_aliases": {"tomllib": "tomli"},
+ "dependents": [
+  {
+   "name": "tomli_w",
+   "version": "1.2.0",
+   "git": "https://github.com/hukkin/tomli-w",
+   "commit": "a8f80172ba16fe694e37f6e07e6352ecee384c58",
+   "lock": "tomli_w.lock",
+   "tests": ["tests"],
+   "test_requirements": ["pytest==9.1.1"],
+   "pytest_args": ["-o", "addopts=", "-p", "no:randomly"]
+  },
+  {
+   "name": "validate-pyproject",
+   "version": "0.27",
+   "git": "https://github.com/abravalheri/validate-pyproject",
+   "commit": "82d21874c3242e4dc27bb47641c996902ef64eef",
+   "lock": "validate-pyproject.lock",
+   "tests": ["tests"],
+   "test_requirements": ["pytest==9.1.1", "packaging", "trove-classifiers", "setuptools"],
+   "pytest_args": ["-o", "addopts=", "--import-mode", "importlib", "-p", "no:randomly", "-m", "not uses_network"]
+  }
+ ]
+}

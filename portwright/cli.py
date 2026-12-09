@@ -135,7 +135,7 @@ def _command_run(options) -> int:
         print(f"Stopped {leftover} agent containers left by an earlier run.", flush=True)
     # Every agent and gate container watches this file and ends itself once it stops
     # changing, so even SIGKILL can't leave containers running for long.
-    heartbeat = resources.Heartbeat(Path(config.run_dir) / "build" / "heartbeat" / "beat")
+    heartbeat = resources.fresh_heartbeat(Path(config.run_dir) / "build" / "heartbeat")
     heartbeat.start()
     # Turn SIGTERM into an exit so the cleanup below runs. SIGKILL can't be caught;
     # the heartbeat, the containers' own time limit and the startup cleanup cover that case.
@@ -225,12 +225,14 @@ def command_decide(options) -> int:
     run_json = path.parent / "run.json"
     if run_json.exists():
         _reopen_stopped(JsonStore(run_json))
+    for task_id in options.reopen or ():
+        _reopen_task(path.parent, task_id)
     print(f"Recorded in {path}")
     return 0
 
 
 def command_reopen(options) -> int:
-    """Put a blocked task back in the queue, after a harness fix removed what blocked it (#111).
+    """Put a blocked task back in the queue, after a harness fix removed what blocked it (#401).
 
     A task blocked after its last attempt stayed blocked: approve and grant reopen only
     the tasks their answer covers, so a run stopped by a harness bug couldn't resume
@@ -262,6 +264,31 @@ def command_reopen(options) -> int:
         _reopen_stopped(JsonStore(run_dir / "control" / "run.json"))
         print(f"Reopened {', '.join(reopened)}")
     return 0
+def _reopen_task(control: Path, task_id: str) -> None:
+    """Put a blocked task back in the queue after a ruling that answers why it stopped (#220).
+
+    Its requests to change frozen code are answered by the ruling, so they no longer
+    count toward blocking it again; its attempts start over.
+    """
+    board = JsonStore(control / "board.json")
+    found = []
+
+    def reopen(data):
+        task = data.get("tasks", {}).get(task_id)
+        if task is None:
+            return
+        found.append(task["status"])
+        if task["status"] == "blocked":
+            task["status"] = "pending"
+            task["claim"] = None
+            task["attempts"] = 0
+    board.update(reopen)
+    if not found:
+        sys.exit(f"no task {task_id!r} on the board")
+    requests = control / "requests"
+    for request in requests.glob(f"done-{task_id}-a*.json") if requests.is_dir() else ():
+        request.rename(requests / ("ruled-" + request.name[len("done-"):]))
+    print(f"Reopened task {task_id}" if found[0] == "blocked" else f"Task {task_id} is {found[0]}, not blocked; left as it is")
 
 
 def command_grant(options) -> int:
@@ -302,6 +329,40 @@ def command_grant(options) -> int:
             handle.write(f"- Granted: you may now change {', '.join(granted)}. {options.reason.strip()}\n")
         _reopen_stopped(store)
         print(f"Unfroze {', '.join(granted)}")
+    return 0
+
+
+def command_retry(options) -> int:
+    """Give a blocked task more attempts, as a person's answer after a harness fix (#300).
+
+    A task blocks after its attempts run out. When a harness bug, not the port, used
+    them up (sqlparse's lexer spent four on #111), there was no way back but editing
+    the board. The task keeps its workspace and attempt count, so the next session
+    builds on the last attempt in the same role, and the run's stop is lifted.
+    """
+    run_dir = Path(options.run_dir).resolve()
+    board = JsonStore(run_dir / "control" / "board.json")
+    found = {}
+
+    def reopen(data):
+        task = data.get("tasks", {}).get(options.task)
+        if task is None or task["status"] != "blocked":
+            found["status"] = None if task is None else task["status"]
+            return
+        task["status"] = "pending"
+        task["claim"] = None
+        task["extra_attempts"] = task.get("extra_attempts", 0) + options.attempts
+        found["status"] = "reopened"
+    board.update(reopen)
+    if found["status"] != "reopened":
+        print(f"Task {options.task} is {found['status'] or 'unknown'}, not blocked; nothing to do")
+        return 1
+    decisions = run_dir / "control" / "human_decisions.md"
+    decisions.parent.mkdir(parents=True, exist_ok=True)
+    with decisions.open("a", encoding="utf-8") as handle:
+        handle.write(f"- Task {options.task} was given {options.attempts} more attempts. {options.reason.strip()}\n")
+    _reopen_stopped(JsonStore(run_dir / "control" / "run.json"))
+    print(f"Reopened {options.task} with {options.attempts} more attempts")
     return 0
 
 
@@ -380,6 +441,8 @@ def main(argv=None) -> int:
     decide = commands.add_parser("decide", help="record a ruling every later agent session must follow")
     decide.add_argument("--run-dir", required=True)
     decide.add_argument("text")
+    decide.add_argument("--reopen", action="append", metavar="TASK",
+                        help="put this blocked task back in the queue, as the ruling answers why it stopped (repeatable)")
     decide.set_defaults(handler=command_decide)
     grant = commands.add_parser("grant", help="unfreeze shared files in answer to a shared_change request")
     grant.add_argument("--run-dir", required=True)
@@ -392,6 +455,12 @@ def main(argv=None) -> int:
     reopen.add_argument("--attempts", type=int, default=1, help="attempts it gets if its last work still fails (default 1)")
     reopen.add_argument("tasks", nargs="+")
     reopen.set_defaults(handler=command_reopen)
+    retry = commands.add_parser("retry", help="give a blocked task more attempts, e.g. after a harness fix")
+    retry.add_argument("--run-dir", required=True)
+    retry.add_argument("--task", required=True)
+    retry.add_argument("--attempts", type=int, default=3)
+    retry.add_argument("--reason", required=True, help="why the task gets more attempts; agents see it")
+    retry.set_defaults(handler=command_retry)
     keep = commands.add_parser("keepalive", help="relaunch a run that died in a container restart, for up to --minutes")
     keep.add_argument("--run-dir", required=True)
     keep.add_argument("--minutes", type=float, default=110,

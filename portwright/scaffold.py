@@ -58,6 +58,8 @@ else of its own. The port decides what the package shows: its __all__, as maturi
 does, the names in __wrapper_names__ (such as __version__ or a module __getattr__), and the
 submodules in __wrapper_lazy__, which its __wrapper_load__(name, stacklevel) builds when they
 are first imported, with the stacklevel of the code that imported them, for its warnings.
+`python -m <package>.<sub>` runs the callable __wrapper_main__[sub], if there is one, and
+`python -m <package>` runs __wrapper_main__["__main__"].
 """
 from . import {module} as _portwright_native
 from .{module} import *
@@ -73,7 +75,7 @@ globals().update({{_name: getattr(_portwright_native, _name)
                                    "__file__", "__cached__", "__builtins__")}})
 
 
-def _portwright_install(scope, native):
+def _portwright_install(scope, native, run_main):
     import importlib
     import importlib.machinery
     import sys
@@ -81,14 +83,8 @@ def _portwright_install(scope, native):
 
     package = scope["__name__"]
     lazy = tuple(str(name) for name in getattr(native, "__wrapper_lazy__", ()))
-    # The compiled module registers its submodules once, when it is first loaded. A package
-    # imported again after its modules were dropped from sys.modules gets them back here.
-    for name, value in vars(native).items():
-        if isinstance(value, types.ModuleType) and name not in lazy:
-            sys.modules.setdefault(package + "." + name, value)
-    if not lazy:
-        return
-    load = native.__wrapper_load__
+    mains = getattr(native, "__wrapper_main__", None) or {{}}
+    load = getattr(native, "__wrapper_load__", None)
     here = scope["__file__"]
 
     def stacklevel():
@@ -108,17 +104,50 @@ def _portwright_install(scope, native):
         return level
 
     class Loader:
+        # runpy needs a spec and get_code() to run a module as `python -m` (#306). The code
+        # is run_main's, which calls the port's __wrapper_main__ entry for that module.
         def create_module(self, spec):
-            return load(spec.name.rpartition(".")[2], stacklevel())
+            name = spec.name.rpartition(".")[2]
+            if name in lazy:
+                return load(name, stacklevel())
+            return None
 
         def exec_module(self, module):
             pass
+
+        def is_package(self, fullname):
+            return False
+
+        def get_code(self, fullname):
+            return run_main.__code__
+
+        def get_source(self, fullname):
+            return None
+
+    # The compiled module registers its submodules once, when it is first loaded. A package
+    # imported again after its modules were dropped from sys.modules gets them back here.
+    for name, value in vars(native).items():
+        if isinstance(value, types.ModuleType) and name not in lazy:
+            sys.modules.setdefault(package + "." + name, value)
+            if getattr(value, "__spec__", None) is None:
+                value.__spec__ = importlib.machinery.ModuleSpec(package + "." + name, Loader())
+    # The bindings may not import sys, which reaches every loaded module, the original's
+    # too. A port whose original reads the standard streams or argv when it is called,
+    # as a CLI does under a test's capsys or monkeypatch, gets them from this function
+    # instead (#129). It holds no reference to sys: no closure, no default, and sys isn't
+    # in its globals; it imports sys afresh each call and returns only these four.
+    use_streams = getattr(native, "__wrapper_use_streams__", None)
+    if use_streams is not None:
+        use_streams(_portwright_streams)
+    if not lazy and "__main__" not in mains:
+        return
 
     class Finder:
         portwright_package = package
 
         def find_spec(self, fullname, path=None, target=None):
-            if fullname.rpartition(".")[0] == package and fullname.rpartition(".")[2] in lazy:
+            parent, _, name = fullname.rpartition(".")
+            if parent == package and (name in lazy or (name == "__main__" and name in mains)):
                 return importlib.machinery.ModuleSpec(fullname, Loader())
             return None
 
@@ -136,8 +165,24 @@ def _portwright_install(scope, native):
     scope["__getattr__"] = __getattr__
 
 
-_portwright_install(globals(), _portwright_native)
-del _portwright_install, _portwright_native
+def _portwright_run_main():
+    # Run by runpy in the namespace of the module `python -m` names: it runs the port's
+    # entry for that module, as the original's `if __name__ == "__main__":` block does.
+    import importlib
+    native = importlib.import_module("{module}.{module}")
+    main = (getattr(native, "__wrapper_main__", None) or {{}}).get(__spec__.name.rpartition(".")[2])
+    if __name__ == "__main__" and main is not None:
+        main()
+
+
+def _portwright_streams():
+    """(sys.stdin, sys.stdout, sys.stderr, sys.argv), as they are now."""
+    import sys
+    return sys.stdin, sys.stdout, sys.stderr, sys.argv
+
+
+_portwright_install(globals(), _portwright_native, _portwright_run_main)
+del _portwright_install, _portwright_streams, _portwright_run_main, _portwright_native
 '''
 
 

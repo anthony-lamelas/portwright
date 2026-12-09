@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -83,6 +84,22 @@ def is_approved(signature: str, entry: dict, approved: set) -> bool:
     return signature in approved or entry.get("broad") in approved
 
 
+def _blocking(divergences: dict, approved: set, wanted: set | None) -> dict:
+    """The differences that fail a gate: unapproved, and in ``wanted`` while work is partial.
+
+    While work is partial, a call whose arguments only the port couldn't build doesn't
+    count against the API called. Its argument expression uses an API another task
+    ports (dateutil's tz_core checks build tzinfos with gettz, a parser task API), and
+    those 435 differences rejected tz_core for work it couldn't do (#115). The full
+    comparison (``wanted`` None) still counts them.
+    """
+    return {
+        signature: entry for signature, entry in divergences.items()
+        if not is_approved(signature, entry, approved)
+        and (wanted is None or (signature_api(signature) in wanted and not entry.get("argument_failed")))
+    }
+
+
 def differential_for(project: Project, site: str, *, apis=None, seed=0, max_examples=150, timeout=10.0,
                      python_version: str | None = None) -> GateResult:
     """Compare with the original, counting only differences in ``apis`` while work is partial."""
@@ -95,20 +112,13 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
         project.checks, project.reference, candidate, seed=seed, max_examples=max_examples, timeout=timeout,
         approved=sorted(approved), python_version=python_version, targets=targets,
     )
-    in_scope = {
-        signature: entry for signature, entry in run.divergences.items()
-        if not is_approved(signature, entry, approved) and (wanted is None or signature_api(signature) in wanted)
+    blocking = _blocking(run.divergences, approved, wanted)
+    # Set aside while work is partial: only the port couldn't build the arguments (#111, #115).
+    deferred = {
+        signature for signature, entry in run.divergences.items()
+        if wanted is not None and entry.get("argument_failed") and not is_approved(signature, entry, approved)
+        and signature_api(signature) in wanted
     }
-    # While work is partial, a difference that only ever came from a name missing in a
-    # module this task doesn't own waits for the task that does (#110).
-    # So does one whose every call got different inputs on each side, built by Python
-    # expressions using code that isn't ported yet or isn't right yet (#112).
-    waiting = {} if wanted is None else {
-        signature: entry for signature, entry in in_scope.items()
-        if not any(_owns(project.module, wanted, name) for name in entry.get("missing_from", []))
-        and (entry.get("missing_count", 0) == entry["count"] or entry.get("inputs_differ_count", 0) == entry["count"])
-    }
-    blocking = {signature: entry for signature, entry in in_scope.items() if signature not in waiting}
     details = {
         "divergences": blocking,
         "samples": run.samples,
@@ -118,11 +128,9 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
         "broad_approvals": sorted({entry["broad"] for signature, entry in run.divergences.items()
                                    if signature not in approved and entry.get("broad") in approved}),
         "calls": sum(counts["calls"] for counts in run.stats.values()),
-        "waiting_on_other_tasks": sorted({module for entry in waiting.values() for module in entry.get("missing_from", [])}),
-        "inputs_differ": len([entry for entry in waiting.values() if entry.get("inputs_differ_count", 0) == entry["count"]]),
-        "waiting_differences": len(waiting),
         "stats": run.stats,
         "not_compared": sum(counts.get("not_compared", 0) for counts in run.stats.values()),
+        "deferred": sorted(deferred),
     }
     if run.exit_status not in (PYTEST_EXIT_OK, PYTEST_EXIT_TESTS_FAILED) or not run.stats:
         details["output"] = run.output[-3000:]
@@ -130,7 +138,8 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
     unexplained = []
     # Approved differences don't fail a check, so they can't explain a failure.
     unapproved = {signature for signature, entry in run.divergences.items() if not is_approved(signature, entry, approved)}
-    if run.exit_status == PYTEST_EXIT_TESTS_FAILED and not unapproved:
+    unapproved -= deferred
+    if run.exit_status == PYTEST_EXIT_TESTS_FAILED and not unapproved and not deferred:
         unexplained = run.failures
     elif wanted is None and run.failures and not blocking:
         unexplained = run.failures
@@ -143,27 +152,9 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
     summary = f"no differences for {scope} across {details['calls']} calls"
     if details["not_compared"]:
         summary += f"; {details['not_compared']} not compared because the original timed out or crashed"
-    if waiting:
-        names = details["waiting_on_other_tasks"]
-        summary += f"; {len(waiting)} kinds of difference wait on other tasks"
-        if names:
-            summary += f" (missing: {', '.join(names[:8])}{', ...' if len(names) > 8 else ''})"
-        if details["inputs_differ"]:
-            summary += f"; {details['inputs_differ']} of them got different inputs on each side"
+    if deferred:
+        summary += f"; {len(deferred)} kinds left for later tasks, whose APIs their arguments need"
     return GateResult("differential", True, summary, details)
-
-
-def _owns(package: str, apis, missing: str) -> bool:
-    """Whether a missing name is the task's: one of its APIs, or a module holding them.
-
-    ``pygments.lexer.RegexLexer`` isn't lexer_base's, although lexer_base's
-    ``lexer.Lexer`` lives in the same module; a missing ``pygments.lexer`` module is.
-    """
-    for api in apis:
-        full = f"{package}.{api}"
-        if missing == full or full.startswith(missing + ".") or missing.startswith(full + "."):
-            return True
-    return False
 
 
 def _shared_problems(workspace: Path, shared: dict) -> list[str]:
@@ -247,23 +238,37 @@ def verify(
     return Verification(True, gates, site_text, samples)
 
 
+# Saved before probe differences were saved under the call that led to them: names like
+# "Parser [round trip]" aren't APIs, so replaying them alone only raised.
+_PROBE_TARGET = re.compile(r" \[(?:round trip|subclass)\]$")
+
+
+def prune_regressions(checks: str | Path) -> int:
+    """Drop saved inputs that name a comparison probe instead of an API; return how many."""
+    path = Path(checks) / "regressions.json"
+    if not path.exists():
+        return 0
+    existing = json.loads(path.read_text())
+    kept = [item for item in existing if not _PROBE_TARGET.search(str(item.get("target", "")))]
+    if len(kept) != len(existing):
+        path.write_text(json.dumps(kept, indent=1))
+    return len(existing) - len(kept)
+
+
 def add_regressions(checks: str | Path, divergences: dict) -> int:
     """Save failing inputs as permanent tests. Only harness code writes this file."""
-    from portwright.compare.session import is_probe_target
-
     path = Path(checks) / "regressions.json"
-    saved = json.loads(path.read_text()) if path.exists() else []
-    # Probe labels name no API, so their replays only fail, in the original too (#132).
-    existing = [item for item in saved if not is_probe_target(item.get("target", ""))]
+    prune_regressions(checks)
+    existing = json.loads(path.read_text()) if path.exists() else []
     known = {json.dumps(item, sort_keys=True) for item in existing}
     added = 0
     for entry in divergences.values():
         item = entry.get("input")
-        if item and not is_probe_target(item.get("target", "")) and json.dumps(item, sort_keys=True) not in known:
+        if item and json.dumps(item, sort_keys=True) not in known:
             existing.append(item)
             known.add(json.dumps(item, sort_keys=True))
             added += 1
-    if added or len(existing) != len(saved):
+    if added:
         path.write_text(json.dumps(existing, indent=1))
     runner = Path(checks) / "test_porter_regressions.py"
     if not runner.exists() or runner.read_text() != REGRESSION_RUNNER:  # harness-owned, so keep it current

@@ -1,4 +1,4 @@
-"""A merge gate doesn't block a task on merged APIs' differences main already has (#113).
+"""A merge gate doesn't block a task on merged APIs' differences main already has (#403).
 
 Pygments' lexer_regex spent eight attempts fixing bugs in code other tasks had merged,
 one per attempt, because every merge gate re-checks every merged API on fresh inputs.

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from portwright import arbiter, resources
 from portwright.agents import AgentResult, AgentSession, Backend, LimitReached
-from portwright.evaluation import Project, Verification, add_regressions, differential_for, signature_api, verify
+from portwright.evaluation import Project, Verification, add_regressions, differential_for, prune_regressions, verify
 from portwright.gates import GateResult
 from portwright.gates.bench import load_benchmarks, performance_gate, run_benchmarks, run_native_benchmarks, speedups
 from portwright.gates.canaries import canary_gate, confirm_written_canaries, load_written_canaries
@@ -196,8 +196,9 @@ class Porter:
 
     def _adopt_package_root(self) -> None:
         """Give a port scaffolded before #120 the harness's package root, so a resumed run
-        can match the original's package root too. It changes nothing a port exposes until
-        the port lists names in __wrapper_names__."""
+        can match the original's package root too, and bring an older copy of it up to date
+        (#129: the streams hook). It changes nothing a port exposes until the port lists
+        names in __wrapper_names__ or defines the hooks."""
         port = self.paths.port
         pyproject = port / "crates" / self.py_crate / "pyproject.toml"
         if not pyproject.is_file() or not (port / ".git").exists():
@@ -205,10 +206,13 @@ class Porter:
         relative = package_root_path(self.py_crate, self.config.module)
         root = port / relative
         text = pyproject.read_text(encoding="utf-8")
-        if root.is_file() and re.search(r"(?m)^python-source\s*=", text):
+        current = package_root(self.config.module)
+        if (root.is_file() and root.read_text(encoding="utf-8") == current
+                and re.search(r"(?m)^python-source\s*=", text)):
             return
+        verb = "update" if root.is_file() else "add"
         root.parent.mkdir(parents=True, exist_ok=True)
-        root.write_text(package_root(self.config.module), encoding="utf-8")
+        root.write_text(current, encoding="utf-8")
         if not re.search(r"(?m)^python-source\s*=", text):
             line = f'python-source = "{PACKAGE_ROOT_DIR}"'
             if re.search(r"(?m)^\[tool\.maturin\][ \t]*$", text):
@@ -219,14 +223,14 @@ class Porter:
         identity = ["-c", "user.name=portwright", "-c", "user.email=portwright@users.noreply.github.com", "-c", "commit.gpgsign=false"]
         changed = [relative, pyproject.relative_to(port).as_posix()]
         subprocess.run(["git", *identity, "add", "--", *changed], cwd=port, check=True, capture_output=True)
-        subprocess.run(["git", *identity, "commit", "-qm", "Portwright: add the package root (#120)"], cwd=port,
+        subprocess.run(["git", *identity, "commit", "-qm", f"Portwright: {verb} the package root (#120, #129)"], cwd=port,
                        check=True, capture_output=True)
         # A frozen pyproject keeps its freeze, at its new contents.
         frozen = {name: hashlib.sha256((port / name).read_bytes()).hexdigest()
                   for name in changed if name in self.run_state.read().get("shared", {})}
         if frozen:
             self.run_state.update(lambda d: d["shared"].update(frozen))
-        self._log(f"  added the harness's package root to the port ({relative})")
+        self._log(f"  {'updated' if verb == 'update' else 'added'} the harness's package root {'in' if verb == 'update' else 'to'} the port ({relative})")
 
     def redo_from(self, phase: str) -> None:
         """Forget that ``phase`` and every later phase ran, so the next run does them again."""
@@ -1111,10 +1115,10 @@ class Porter:
         return merged
 
     def _only_preexisting(self, task_id: str, verdict: Verification, gated_apis, own_apis, seed: int) -> bool:
-        """Whether a failed merge gate failed only on differences main already has (#113).
+        """Whether a failed merge gate failed only on differences main already has (#403).
 
         A merge gate re-checks every merged API on fresh inputs. Code merged under partial
-        gates (#110, #112) still had bugs, so each new task met them, one per attempt, and
+        gates (#400, #402) still had bugs, so each new task met them, one per attempt, and
         its debuggers fixed other tasks' code a cause at a time while the run stalled.
         Differences in the task's own APIs always block. The rest block only when the
         current main build, gated the same way (same seed, same APIs, so the same checks
@@ -1224,7 +1228,7 @@ class Porter:
                 return MERGED
             # The next session should see the current failure, or the conflict markers it left.
             task = {**task, "failure": regated.detail}
-        if task["attempts"] >= self.config.max_attempts:
+        if task["attempts"] >= self.config.max_attempts + task.get("extra_attempts", 0):
             self._drop_target(task_id)  # its worktree stays, in case a person reopens it
             return BLOCKED, f"gave up after {task['attempts']} attempts: {task['failure'][-1500:]}"
         role = "debugger" if task["attempts"] >= self.config.debugger_after else "porter"
@@ -1304,13 +1308,14 @@ class Porter:
     def _flush_regressions(self) -> None:
         """Add saved failures to the locked checks. Only harness code may do this."""
         pending = self.paths.control / "pending_regressions.json"
-        before = hash_tree(self.paths.checks)
-        # Always run, so saved cases that can't be replayed are dropped too (#132).
-        add_regressions(self.paths.checks, json.loads(pending.read_text()) if pending.exists() else {})
-        if pending.exists():
-            pending.unlink()
-        if hash_tree(self.paths.checks) != before:
-            self._lock_checks()
+        if not pending.exists():
+            if prune_regressions(self.paths.checks):
+                self._log("  dropped saved regression inputs that named a comparison probe instead of an API")
+                self._lock_checks()
+            return
+        add_regressions(self.paths.checks, json.loads(pending.read_text()))
+        pending.unlink()
+        self._lock_checks()
 
     def _phase_port(self) -> None:
         self.board.release_all()  # claims left by a run that crashed or was killed
@@ -1491,7 +1496,7 @@ class Porter:
 
     def _phase_harden(self) -> None:
         config = self.config
-        self._flush_regressions()
+        self._flush_regressions()  # a resumed run may still hold inputs that can't be replayed
         self._add_fuzz_targets()
         start = (self.run_state.read().get("harden_progress") or {}).get("cycle", 1)
         for cycle in range(start, config.harden_cycles + 1):
@@ -1559,7 +1564,7 @@ class Porter:
         self._record(self._rust_coverage())
         self._review("harden")
 
-    # Hardening's progress, so a stop doesn't send it back to cycle 1 (#139). Pygments'
+    # Hardening's progress, so a stop doesn't send it back to cycle 1 (#404). Pygments'
     # container restarted every hour or two, and a cycle takes about two and a half, so
     # hardening restarted from scratch again and again. A step counts as done only on the
     # main revision and checks it ran on; any change since runs it again.
@@ -1798,7 +1803,9 @@ class Porter:
             verdict = self._verify_main()
             if verdict.site:
                 # A sample of matched calls again, where nothing shows the port it's compared (open item AD).
-                self._record(plain_replay_gate(verdict.site, self.config.module, verdict.samples))
+                self._record(plain_replay_gate(verdict.site, self.config.module, verdict.samples,
+                                               reference=self.reference["path"],
+                                               reference_python=self.reference.get("python")))
             self._record(self._holdout_gate(), "holdout_tests")
             if self.config.dependents:
                 self._record(self._drop_in_gate())
