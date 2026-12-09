@@ -90,7 +90,7 @@ The earlier audit's protocol-probe failures (copying a Match, pickling a Pattern
 ## Environment notes
 
 - `uv` was only in `/root/.local/bin`, which `ubuntu` can't reach, so the dependents gate failed with `Permission denied: 'uv'`; copied to `/usr/local/bin/uv`.
-- The container restarted twice (about 01:30 and 03:55 UTC) and killed every re-gate; #260's resumable re-gate keeps each finished gate.
+- The container restarted three times (about 01:30, 03:55 and 12:34 UTC) and killed every run; #260's resumable re-gate keeps each finished gate, and `keepalive` relaunched the fix runs from their saved state. Keepalives run in one detached `nohup setsid` supervisor (one loop per run), since tool background tasks stop after two hours.
 - `runs/recheck-pc_re-stock` is a diagnostic copy of pc_re's run with `strict_pyo3` off, to see the gates past the strict-PyO3 integrity failure. It is not republished. Its re-gate stopped once at `differential_py3.13` on a harness crash (#262) and was resumed.
 
 ## What changed and why
