@@ -200,3 +200,42 @@ def test_regate_reports_gates_it_cant_run_when_the_port_doesnt_build(tmp_path, m
         assert not results[name].passed and "integrity failed first" in results[name].summary
     assert results["fuzz"].passed
     assert {g["name"] for g in json.loads((porter.paths.control / "regate.json").read_text())} == set(results)
+
+
+def test_an_interrupted_regate_keeps_the_steps_it_finished(tmp_path, monkeypatch):
+    from portwright.evaluation import Verification
+    from portwright.gates import GateResult
+
+    folder = published(tmp_path)
+    config = Config(lib="textkit", module="textkit", source=tmp_path, package_path="textkit", tests_path="tests",
+                    url="https://example.invalid/textkit", run_dir=tmp_path / "run", adopt=str(folder))
+    porter = Porter(config, FakeAgents())
+    porter._adopt_published(folder)
+    porter.run_state.update(lambda d: d["phases_done"].append("intake"))
+    calls = []
+
+    def judge(self):
+        calls.append("checks")
+        self.run_state.update(lambda d: d["gates"].update(
+            self_comparison=GateResult("self_comparison", True, "no differences", {}).to_dict()))
+        return True, ""
+
+    def killed(self, **_):
+        raise KeyboardInterrupt  # the container restarts during the whole port's gates
+    monkeypatch.setattr(Porter, "_judge_checks", judge)
+    monkeypatch.setattr(Porter, "_verify_main", killed)
+    with pytest.raises(KeyboardInterrupt):
+        porter.regate()
+    integrity = GateResult("integrity", False, "1 integrity problems", {})
+    monkeypatch.setattr(Porter, "_verify_main", lambda self, **_: calls.append("main") or Verification(False, [integrity], site=""))
+    monkeypatch.setattr(Porter, "_fuzz", lambda self: calls.append("fuzz") or GateResult("fuzz", True, "no crashes", {}))
+    names = [gate.name for gate in Porter(config, FakeAgents()).regate()]
+    assert calls == ["checks", "main", "fuzz"]
+    assert names[:2] == ["self_comparison", "main_integrity"]
+    # A changed port starts the re-gate over.
+    (porter.paths.port / "NOTICE").write_text("changed\n")
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run(["git", *identity, "add", "-A"], cwd=porter.paths.port, check=True)
+    subprocess.run(["git", *identity, "commit", "-qm", "change"], cwd=porter.paths.port, check=True)
+    Porter(config, FakeAgents()).regate()
+    assert calls == ["checks", "main", "fuzz", "checks", "main", "fuzz"]

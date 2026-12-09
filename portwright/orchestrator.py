@@ -575,46 +575,76 @@ class Porter:
         The checks' own gates, the whole port's gates, the plain replay, held-back tests,
         dependents, other Pythons, fuzzing and mutation, as a finished run would meet
         them. Results go to control/regate.json; the run's phases are left as they were,
-        so running the same command without --regate goes on to fix what failed."""
+        so running the same command without --regate goes on to fix what failed.
+
+        Each step's results are kept with the port's commit and checks, so a re-gate
+        killed by a container restart goes on from the first step it hadn't finished."""
         self._adopt_package_root()
         if "intake" not in self.run_state.read()["phases_done"]:
             self._phase_intake()
             self.run_state.update(lambda d: d["phases_done"].append("intake"))
         config = self.config
-        results: list[GateResult] = []
-        if any(self.paths.checks.iterdir()):
+        basis = {"head": self.workspaces.head(), "checks": self.run_state.read().get("checks_hash"),
+                 "approved": self.run_state.read().get("approved_differences")}
+        if self.run_state.read().get("regate_progress", {}).get("basis") != basis:
+            self.run_state.update(lambda d: d.update(regate_progress={"basis": basis, "steps": {}}))
+
+        def step(name: str, run) -> list[GateResult]:
+            kept = self.run_state.read()["regate_progress"]["steps"].get(name)
+            if kept is not None:
+                self._log(f"  {name}: kept from the interrupted re-gate")
+                return [GateResult(**gate) for gate in kept]
+            gates = run()
+            self.run_state.update(lambda d: d["regate_progress"]["steps"].__setitem__(name, [g.to_dict() for g in gates]))
+            return gates
+
+        def checks() -> list[GateResult]:
             self._judge_checks()
             gates = self.run_state.read()["gates"]
-            results += [GateResult(name, gates[name]["passed"], gates[name]["summary"], gates[name].get("details", {}))
-                        for name in ("self_comparison", "coverage", "canaries") if name in gates]
-        verdict = self._verify_main()
-        results += [GateResult(f"main_{gate.name}", gate.passed, gate.summary, gate.details) for gate in verdict.gates]
-        built = bool(verdict.site) and any(Path(verdict.site).rglob("*.so"))
-        later = ["plain_replay", "holdout_tests", *(["drop_in"] if config.dependents else []),
-                 *(f"differential_py{version}" for version in config.also_python), "rust_mutation"]
+            return [GateResult(name, gates[name]["passed"], gates[name]["summary"], gates[name].get("details", {}))
+                    for name in ("self_comparison", "coverage", "canaries") if name in gates]
+
+        def main() -> list[GateResult]:
+            # The plain replay needs the differential's matched calls, so the two go together.
+            verdict = self._verify_main()
+            gates = [GateResult(f"main_{gate.name}", gate.passed, gate.summary, gate.details) for gate in verdict.gates]
+            if verdict.site and any(Path(verdict.site).rglob("*.so")):
+                gates.append(self._record(plain_replay_gate(verdict.site, config.module, verdict.samples)))
+            return gates
+
+        def mutation() -> list[GateResult]:
+            try:
+                return [self._record(mutation_gate(
+                    self.paths.port, self.paths.checks, self.reference, f"crates/{self.py_crate}", self.paths.build / "mutation",
+                    sample=config.mutation_sample, minimum=config.mutation_minimum, seed=config.seed + 1000,
+                    target_dir=self._target("mutation"), approved=self.run_state.read()["approved_differences"]))]
+            finally:
+                resources.remove_tree(self.paths.build / "mutation")
+                self._drop_target("mutation")
+
+        results: list[GateResult] = []
+        if any(self.paths.checks.iterdir()):
+            results += step("checks", checks)
+        main_gates = step("main", main)
+        results += main_gates
+        built = any(gate.name == "plain_replay" for gate in main_gates)
+        later = ["holdout_tests", *(["drop_in"] if config.dependents else []),
+                 *(f"differential_py{version}" for version in config.also_python)]
         if not built:
             # The whole port's gates stopped before building it, so nothing can import it.
-            failed = next((gate for gate in verdict.gates if not gate.passed), None)
-            why = f"not run: the port wasn't built ({failed.name if failed else 'build'} failed first)"
-            results += [self._record(GateResult(name, False, why, {})) for name in later if name != "rust_mutation"]
-            results.append(self._fuzz())
+            failed = next((gate for gate in main_gates if not gate.passed), None)
+            why = f"not run: the port wasn't built ({failed.name.removeprefix('main_') if failed else 'build'} failed first)"
+            results += [self._record(GateResult(name, False, why, {})) for name in ["plain_replay", *later]]
+            results += step("fuzz", lambda: [self._fuzz()])
             results.append(self._record(GateResult("rust_mutation", False, why, {})))
             return self._write_regate(results)
-        results.append(self._record(plain_replay_gate(verdict.site, config.module, verdict.samples)))
-        results.append(self._record(self._holdout_gate(), "holdout_tests"))
+        results += step("holdout_tests", lambda: [self._record(self._holdout_gate(), "holdout_tests")])
         if config.dependents:
-            results.append(self._record(self._drop_in_gate()))
+            results += step("drop_in", lambda: [self._record(self._drop_in_gate())])
         for version in config.also_python:
-            results.append(self._record(self._other_python_gate(version)))
-        results.append(self._fuzz())
-        try:
-            results.append(self._record(mutation_gate(
-                self.paths.port, self.paths.checks, self.reference, f"crates/{self.py_crate}", self.paths.build / "mutation",
-                sample=config.mutation_sample, minimum=config.mutation_minimum, seed=config.seed + 1000,
-                target_dir=self._target("mutation"), approved=self.run_state.read()["approved_differences"])))
-        finally:
-            resources.remove_tree(self.paths.build / "mutation")
-            self._drop_target("mutation")
+            results += step(f"differential_py{version}", lambda version=version: [self._record(self._other_python_gate(version))])
+        results += step("fuzz", lambda: [self._fuzz()])
+        results += step("rust_mutation", mutation)
         return self._write_regate(results)
 
     def _write_regate(self, results: list[GateResult]) -> list[GateResult]:
