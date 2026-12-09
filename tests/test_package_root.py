@@ -302,8 +302,10 @@ def test_a_resumed_run_brings_an_older_package_root_up_to_date(tmp_path):
     porter._log = lambda _: None
     porter._adopt_package_root()
     assert root.read_text() == package_root("toy")
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=porter.paths.port, capture_output=True, text=True).stdout
+    assert status == "", "committed on the port's main branch"
     log = subprocess.run(["git", "log", "--oneline"], cwd=porter.paths.port, capture_output=True, text=True).stdout
     assert "update the package root" in log
-    porter._adopt_package_root()
+    porter._adopt_package_root()  # a second resume changes nothing
     log = subprocess.run(["git", "log", "--oneline"], cwd=porter.paths.port, capture_output=True, text=True).stdout
     assert log.count("package root") == 1

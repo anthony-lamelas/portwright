@@ -456,11 +456,13 @@ class Session:
         message["kwargs"] = dict(zip(kwargs, self._encode(kwargs.values(), index)))
         return message
 
-    def _call(self, api, base, handles, args, kwargs, *, probe=False):
+    def _call(self, api, base, handles, args, kwargs, *, probe=False, replay=None):
         # A worker stopped on purpose (#134) starts now, so its new generation counts as
         # this call's: otherwise the call's own answer was dropped as from a dead worker.
         self.reference.ensure_started()
         self.candidate.ensure_started()
+        if not probe and base.get("op") == "call" and handles == (None, None):
+            replay = (api, args, kwargs)  # only a top-level call can be replayed on its own
         reference_generation = self.reference.generation
         candidate_generation = self.candidate.generation
         left = self.reference.request(self._build(base, handles, 0, args, kwargs))
@@ -483,7 +485,8 @@ class Session:
             # -99999999) takes CPython minutes), and an original that died, say at the
             # worker's memory cap, has no outcome to copy. A port crash after an original
             # timeout still counts.
-            self.stats[api]["not_compared"] = self.stats[api].get("not_compared", 0) + 1  # reported in gate summaries
+            if not probe:  # probes have no stats entry
+                self.stats[api]["not_compared"] = self.stats[api].get("not_compared", 0) + 1  # reported in gate summaries
             difference = None
         else:
             difference = find_difference(strip_handles(_without_inputs(left)), strip_handles(_without_inputs(right)))
@@ -491,9 +494,9 @@ class Session:
             # The port ran code no port may run. Never approvable, whatever the original did.
             difference = (f"refused: {'; '.join(right.get('refused', []))[:300]}", "", "refused")
         if difference:
-            self._record_divergence(api, args, kwargs, left, right, difference, probe=probe)
+            self._record_divergence(api, args, kwargs, left, right, difference, probe=probe, replay=replay)
         elif base.get("op") == "call" and left.get("kind") == right.get("kind") == "returned":
-            self._probe(api, base, handles, args, kwargs, left, right)
+            self._probe(api, base, handles, args, kwargs, left, right, replay)
         if not difference and not probe and base.get("op") == "call" and handles == (None, None) \
                 and left.get("kind") in ("returned", "raised"):
             self._sample(api, args, kwargs, left)
@@ -536,7 +539,7 @@ class Session:
         self.probes_left[label] = left - 1
         return True
 
-    def _probe(self, api, base, handles, args, kwargs, left, right) -> None:
+    def _probe(self, api, base, handles, args, kwargs, left, right, replay) -> None:
         """After a call matches, check what callers do with its class and its result.
 
         A call that constructed a class is repeated through a subclass that takes one
@@ -545,12 +548,14 @@ class Session:
         subclassing its Parser failed (#93).
         """
         if left.get("called_class") and right.get("called_class") and self._take_probe(f"{api} [subclass]"):
-            self._call(f"{api} [subclass]", {"op": "subclass_call", "path": base["path"]}, handles, args, kwargs, probe=True)
+            self._call(f"{api} [subclass]", {"op": "subclass_call", "path": base["path"]}, handles, args, kwargs,
+                       probe=True, replay=replay)
         mine, theirs = left.get("value"), right.get("value")
         if isinstance(mine, dict) and isinstance(theirs, dict) and mine.get("t") == theirs.get("t") == "object":
             label = f"{mine.get('class') or api} [round trip]"
             if self._take_probe(label):
-                self._call(label, {"op": "roundtrip", "path": ""}, (mine["handle"], theirs["handle"]), (), {}, probe=True)
+                self._call(label, {"op": "roundtrip", "path": ""}, (mine["handle"], theirs["handle"]), (), {},
+                           probe=True, replay=replay)
 
     def check_surface(self) -> list[str]:
         """Compare the public names both versions define; return the unapproved differences.
@@ -588,7 +593,7 @@ class Session:
         elif kind in ("timeout", "crashed"):
             counts[kind] += 1
 
-    def _record_divergence(self, api, args, kwargs, left, right, difference, probe=False) -> None:
+    def _record_divergence(self, api, args, kwargs, left, right, difference, probe=False, replay=None) -> None:
         where, reference_value, candidate_value = difference
         shown_args = ", ".join([*map(ascii, args), *(f"{k}={v!a}" for k, v in kwargs.items())])
         # Calls with Python expressions get their own signature, so approving one
@@ -609,6 +614,9 @@ class Session:
             # The call got different inputs on each side, built by Python expressions
             # that use the library, so it says nothing about the API itself (#112).
             entry["inputs_differ_count"] = entry.get("inputs_differ_count", 0) + 1
+        # Only the port couldn't build the arguments: the failure is in whatever API the
+        # argument expression calls, not in this one (see differential_for).
+        entry["argument_failed"] = right.get("kind") == "bad_argument" and left.get("kind") != "bad_argument"
         message = (
             f"{api}({shown_args}) differs at {where}\n"
             f"  reference: {_short(reference_value)}\n"
@@ -618,20 +626,21 @@ class Session:
             if outcome.get("kind") == "crashed" and outcome.get("detail"):
                 message += f"\n  {side}'s last output before crashing:\n{outcome['detail'][-1500:]}"
         entry["example"] = message  # Hypothesis tries the simplest failing input last
-        if probe:
-            # "Filter [round trip]" names no API, so it can't be replayed alone. Saved as a
-            # regression, its replay failed in the original too, and the self-comparison
-            # rejected every later strengthening for APIs that rarely return (#132).
-            entry.pop("input", None)
-        else:
-            try:
-                entry["input"] = {
-                    "target": api,
-                    "args": [wire.encode(item) for item in args],
-                    "kwargs": {key: wire.encode(item) for key, item in kwargs.items()},
-                }
-            except TypeError:
-                entry.pop("input", None)  # calls on stored objects can't be replayed alone
+        # The saved input is the top-level call that led here. A probe or a method call
+        # on a stored object isn't an API the checks can call by name: replayed alone as
+        # "Class [round trip]" it only raised, and self_comparison then discarded every
+        # strengthened check for APIs "rarely returning normally".
+        try:
+            if replay is None:
+                raise TypeError
+            target, replay_args, replay_kwargs = replay
+            entry["input"] = {
+                "target": target,
+                "args": [wire.encode(item) for item in replay_args],
+                "kwargs": {key: wire.encode(item) for key, item in replay_kwargs.items()},
+            }
+        except TypeError:
+            entry.pop("input", None)  # calls on stored objects can't be replayed alone
         if (signature in self.approved or broad in self.approved) and not where.startswith("refused"):
             return
         raise Divergence(message)

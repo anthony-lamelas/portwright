@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -83,6 +84,22 @@ def is_approved(signature: str, entry: dict, approved: set) -> bool:
     return signature in approved or entry.get("broad") in approved
 
 
+def _blocking(divergences: dict, approved: set, wanted: set | None) -> dict:
+    """The differences that fail a gate: unapproved, and in ``wanted`` while work is partial.
+
+    While work is partial, a call whose arguments only the port couldn't build doesn't
+    count against the API called. Its argument expression uses an API another task
+    ports (dateutil's tz_core checks build tzinfos with gettz, a parser task API), and
+    those 435 differences rejected tz_core for work it couldn't do (#115). The full
+    comparison (``wanted`` None) still counts them.
+    """
+    return {
+        signature: entry for signature, entry in divergences.items()
+        if not is_approved(signature, entry, approved)
+        and (wanted is None or (signature_api(signature) in wanted and not entry.get("argument_failed")))
+    }
+
+
 def differential_for(project: Project, site: str, *, apis=None, seed=0, max_examples=150, timeout=10.0,
                      python_version: str | None = None) -> GateResult:
     """Compare with the original, counting only differences in ``apis`` while work is partial."""
@@ -95,10 +112,7 @@ def differential_for(project: Project, site: str, *, apis=None, seed=0, max_exam
         project.checks, project.reference, candidate, seed=seed, max_examples=max_examples, timeout=timeout,
         approved=sorted(approved), python_version=python_version, targets=targets,
     )
-    in_scope = {
-        signature: entry for signature, entry in run.divergences.items()
-        if not is_approved(signature, entry, approved) and (wanted is None or signature_api(signature) in wanted)
-    }
+    in_scope = _blocking(run.divergences, approved, wanted)
     # While work is partial, a difference that only ever came from a name missing in a
     # module this task doesn't own waits for the task that does (#110).
     # So does one whose every call got different inputs on each side, built by Python
@@ -247,11 +261,29 @@ def verify(
     return Verification(True, gates, site_text, samples)
 
 
+# Saved before probe differences were saved under the call that led to them: names like
+# "Parser [round trip]" aren't APIs, so replaying them alone only raised.
+_PROBE_TARGET = re.compile(r" \[(?:round trip|subclass)\]$")
+
+
+def prune_regressions(checks: str | Path) -> int:
+    """Drop saved inputs that name a comparison probe instead of an API; return how many."""
+    path = Path(checks) / "regressions.json"
+    if not path.exists():
+        return 0
+    existing = json.loads(path.read_text())
+    kept = [item for item in existing if not _PROBE_TARGET.search(str(item.get("target", "")))]
+    if len(kept) != len(existing):
+        path.write_text(json.dumps(kept, indent=1))
+    return len(existing) - len(kept)
+
+
 def add_regressions(checks: str | Path, divergences: dict) -> int:
     """Save failing inputs as permanent tests. Only harness code writes this file."""
     from portwright.compare.session import is_probe_target
 
     path = Path(checks) / "regressions.json"
+    prune_regressions(checks)
     saved = json.loads(path.read_text()) if path.exists() else []
     # Probe labels name no API, so their replays only fail, in the original too (#132).
     existing = [item for item in saved if not is_probe_target(item.get("target", ""))]

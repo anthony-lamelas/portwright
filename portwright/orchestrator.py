@@ -208,7 +208,7 @@ class Porter:
                   for name in changed if name in self.run_state.read().get("shared", {})}
         if frozen:
             self.run_state.update(lambda d: d["shared"].update(frozen))
-        self._log(f"  added the harness's package root to the port ({relative})")
+        self._log(f"  {'updated' if verb == 'update' else 'added'} the harness's package root {'in' if verb == 'update' else 'to'} the port ({relative})")
 
     def redo_from(self, phase: str) -> None:
         """Forget that ``phase`` and every later phase ran, so the next run does them again."""
@@ -1473,7 +1473,7 @@ class Porter:
 
     def _phase_harden(self) -> None:
         config = self.config
-        self._flush_regressions()
+        self._flush_regressions()  # a resumed run may still hold inputs that can't be replayed
         self._add_fuzz_targets()
         for cycle in range(1, config.harden_cycles + 1):
             self._log(f"  harden cycle {cycle}")
