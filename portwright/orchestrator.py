@@ -1056,8 +1056,27 @@ class Porter:
                 "Implement these APIs too, but the gate doesn't compare them yet: they run code of tasks not merged "
                 "yet, and are judged once those merge, and at final parity:\n"
                 + "\n".join(f"- {api} (waits for {', '.join(waits)})" for api, waits in waiting.items()))
-        parts.append(f"Check your work with: python -m portwright.agent_check port {' '.join(task['apis'])}")
+        due = self._due_apis(task_id)
+        if due:
+            parts.append(
+                "Your gate also compares these APIs of merged tasks for the first time: they waited for this task "
+                "(or for tasks that merged before it). Their differences block your merge, so fix them too, "
+                "wherever their code lives:\n" + "\n".join(f"- {api} ({owner})" for api, owner in due.items()))
+        # No API list: the preview then compares what the gate compares (#140).
+        parts.append("Check your work with: python -m portwright.agent_check port")
         return "\n\n".join(parts)
+
+    def _due_apis(self, task_id: str) -> dict[str, str]:
+        """Merged tasks' deferred APIs this task's gate is the first to compare, with their owners."""
+        tasks = self.board.tasks()
+        due = {}
+        for tid, task in tasks.items():
+            if tid == task_id or task["status"] != MERGED:
+                continue
+            for api, waits in (task.get("judge_later") or {}).items():
+                if task_id in waits and all(t == task_id or tasks.get(t, {}).get("status") == MERGED for t in waits):
+                    due[api] = tid
+        return due
 
     def _waiting_apis(self, task_id: str) -> dict[str, list[str]]:
         """A task's APIs whose comparison waits for tasks not merged yet (#131)."""
@@ -1215,7 +1234,11 @@ class Porter:
         role = "debugger" if task["attempts"] >= self.config.debugger_after else "porter"
         workspace = self.workspaces.create(task_id)
         label = f"{task_id}-a{task['attempts'] + 1}"
-        result = self._agent(role, label, self._task_prompt(task_id, task, role), self._port_mounts(workspace, task_id), apis=task["apis"])
+        result = self._agent(role, label, self._task_prompt(task_id, task, role), self._port_mounts(workspace, task_id),
+                             # What its gate judges, not just its own APIs: a deferred API comes due
+                             # with the last task it waits for, and a preview that left it out
+                             # showed agents nothing to fix (#140).
+                             apis=self._judged_apis(task_id))
         self.workspaces.commit(workspace, f"{role}: {task_id}, attempt {task['attempts'] + 1}")
         notes = self._handle_requests()
         if result.status != "ok" and not self.workspaces.changed_since_branch(workspace):

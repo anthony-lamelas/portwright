@@ -129,3 +129,49 @@ def test_retry_reopens_a_blocked_task_whose_work_is_then_gated_first(tmp_path):
     assert regate("inline", board.tasks()["inline"]) == "result"
     assert regate("inline", board.tasks()["inline"]) is None
     assert gated == ["inline"]
+
+
+def test_an_agent_previews_the_same_apis_its_gate_judges(tmp_path):
+    """markdown's ext_extra blocked (#140): it was the last task core_markdown's deferred
+    APIs waited for, so its gate judged them, but its agents' preview compared only
+    ext_extra's own APIs. Five sessions saw no difference and changed nothing."""
+    board = _board(tmp_path)
+    _merge(board, "core")
+    _merge(board, "blocks")
+    porter = _porter(board)
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    def agent(role, label, prompt, mounts, apis=None):
+        seen["apis"] = apis
+        raise Stop
+
+    porter.config = types.SimpleNamespace(max_attempts=5, debugger_after=2)
+    porter._regate_after_ruling = lambda task_id, task: None
+    porter.workspaces = types.SimpleNamespace(create=lambda task_id: tmp_path / task_id)
+    porter._task_prompt = lambda task_id, task, role: ""
+    porter._port_mounts = lambda workspace, task_id: {}
+    porter._agent = agent
+    try:
+        Porter._work_task(porter, "inline")
+    except Stop:
+        pass
+    assert set(seen["apis"]) == {"Markdown", "markdown", "BlockParser", "InlinePattern"}
+
+
+def test_the_prompt_names_deferred_apis_that_come_due_and_previews_unscoped(tmp_path):
+    board = _board(tmp_path)
+    _merge(board, "core")
+    _merge(board, "blocks")
+    porter = _porter(board)
+    porter._due_apis = types.MethodType(Porter._due_apis, porter)
+    assert porter._due_apis("inline") == {"markdown": "core"}
+    assert porter._due_apis("blocks") == {}
+    porter.config = types.SimpleNamespace(module="markdown")
+    porter.paths = types.SimpleNamespace(public=tmp_path / "public")
+    porter._vendor_note = lambda: ""
+    prompt = Porter._task_prompt(porter, "inline", board.tasks()["inline"], "porter")
+    assert "- markdown (core)" in prompt
+    assert prompt.rstrip().endswith("python -m portwright.agent_check port")
