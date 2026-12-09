@@ -160,3 +160,16 @@ def test_status_is_a_short_report_for_a_check_in(tmp_path):
     assert lines[2] == "sessions: 12, ~$4.75 API-equivalent"
     assert "held for a person: 1" in report
     assert "line 8" in report and "line 5" not in report and "sk-ant-" not in report
+
+
+def test_status_says_when_timed_out_sessions_are_left_out_of_the_cost(tmp_path):
+    """#281: a session that timed out reported no usage, so dateutil's two 2-hour
+    debugger sessions showed as $0.00 and the run's total silently undercounted."""
+    run_dir = _died_run(tmp_path)
+    control = run_dir / "control"
+    control.joinpath("run.json").write_text(json.dumps({
+        "phases_done": [], "stopped": None, "sessions": 3,
+        "usage": {"debugger": {"estimated_api_cost_usd": 1.5, "uncosted_sessions": 2}},
+    }))
+    line = keepalive.summary(run_dir, ["intake"], lines=1).splitlines()[2]
+    assert line == "sessions: 3, ~$1.50 API-equivalent (not counting 2 sessions that timed out, whose cost wasn't recorded)"

@@ -203,11 +203,20 @@ def build_markdown(paths, config, state: dict, tasks: dict, speed: dict, native:
         "## Usage\nCost is Claude Code's client-side estimate of the API-equivalent price, not a bill.\n\n"
         + _table(rows, ["Role", "Sessions", "Output tokens", "Estimated cost"])
         + f"\n\n**Total estimate:** ${totals.get('cost', 0):.2f}"
+        + uncosted_note(state.get("usage", {}))
     )
     blocked = [f"{task_id}: {task['status']}" for task_id, task in sorted(tasks.items()) if task["status"] != "merged"]
     if blocked:
         parts.append("## Unfinished tasks\n" + _list_or_none(blocked))
     return "\n\n".join(parts) + "\n"
+
+
+def uncosted_note(usage: dict) -> str:
+    """Sessions that timed out report no usage, so the total leaves them out (#281)."""
+    count = sum(role.get("uncosted_sessions", 0) for role in usage.values())
+    if not count:
+        return ""
+    return f" (not counting {count} session{'s' if count != 1 else ''} that timed out, whose cost wasn't recorded)"
 
 
 def write_report(paths, config, state: dict, tasks: dict, speed: dict, native: dict) -> Path:

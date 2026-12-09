@@ -237,7 +237,9 @@ class DockerClaude:
                 )
         except subprocess.TimeoutExpired:
             stop_container(name)
-            return AgentResult("timeout", f"session passed {session.timeout:.0f}s")
+            # `claude -p` reports usage only when it finishes, so a timed-out session's cost
+            # is unknown. Count it, so totals say what they leave out instead of a silent $0 (#281).
+            return AgentResult("timeout", f"session passed {session.timeout:.0f}s", {"uncosted_sessions": 1})
         finally:
             credentials = home / ".claude" / ".credentials.json"
             if credentials.exists():

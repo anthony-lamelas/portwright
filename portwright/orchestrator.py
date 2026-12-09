@@ -389,7 +389,9 @@ class Porter:
             for key, value in result.usage.items():
                 totals[key] = totals.get(key, 0) + value
         self.run_state.update(add_usage)
-        self._log(f"  session {number} ended: {result.status}, ~${result.usage.get('estimated_api_cost_usd', 0):.2f} API-equivalent")
+        cost = ("cost not recorded" if result.usage.get("uncosted_sessions")
+                else f"~${result.usage.get('estimated_api_cost_usd', 0):.2f} API-equivalent")
+        self._log(f"  session {number} ended: {result.status}, {cost}")
         self._collect_notes(out, label)
         if result.status == "limit":
             raise LimitReached(result.text)

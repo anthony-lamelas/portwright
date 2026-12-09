@@ -196,3 +196,21 @@ def test_real_credentials_are_hidden_from_tests():
     """conftest drops them, so a test that forgets to clear one can't read or print it."""
     for name in ("CLAUDE_CODE_OAUTH_TOKEN", "PORTWRIGHT_OAUTH_TOKEN", "ANTHROPIC_API_KEY"):
         assert name not in os.environ
+
+
+def test_a_timed_out_session_is_counted_as_uncosted(tmp_path, monkeypatch):
+    """#281: `claude -p` reports usage only at the end, so a timeout's cost is unknown."""
+    import subprocess
+    from portwright import agents
+
+    def too_slow(*args, **kwargs):
+        raise subprocess.TimeoutExpired("docker", 1)
+    monkeypatch.setattr(agents.subprocess, "run", too_slow)
+    monkeypatch.setattr(agents, "stop_container", lambda name: None)
+    backend = DockerClaude.__new__(DockerClaude)
+    backend.auth = type("Auth", (), {"prepare_session": lambda self, home: {}})()
+    backend.budget = type("Budget", (), {"reserve": lambda self, *a, **k: __import__("contextlib").nullcontext()})()
+    backend.memory, backend.run_label, backend.log = "2g", "t", print
+    backend.command = lambda *a: ["true"]
+    result = backend.run(AgentSession(role="porter", prompt="p", mounts={}, scratch=tmp_path, timeout=1))
+    assert result.status == "timeout" and result.usage == {"uncosted_sessions": 1}

@@ -26,6 +26,8 @@ import sys
 import time
 from pathlib import Path
 
+from portwright.report import uncosted_note as report_uncosted_note
+
 LAUNCH = "launch.json"
 PID = "run.pid"
 EXIT = "run_exit.json"
@@ -215,7 +217,8 @@ def summary(run_dir: Path, phases: list[str], *, lines: int = 6) -> str:
     report = [
         f"run: {alive}" + (f" (exit {code})" if code is not None else ""),
         f"phase: {current}" + (f"; stopped: {str(state['stopped'])[:300]}" if state.get("stopped") else ""),
-        f"sessions: {state.get('sessions', 0)}, ~${cost:.2f} API-equivalent",
+        f"sessions: {state.get('sessions', 0)}, ~${cost:.2f} API-equivalent"
+        + report_uncosted_note(state.get("usage", {})),
     ]
     held = control / "held.md"
     if held.exists() and held.read_text(encoding="utf-8").strip():

@@ -620,3 +620,9 @@ the patch are removed, because the last attempt merged.
 - On the port's side every one ended `bad_argument`, because the port's container is read-only with no writable `/tmp`. Outside the harness, port and original both return `T_a,T_late`. Debugger session 92 timed out after 2 hours on it.
 - Paused the run at 06:00, fixed as #280 (tmpfs `/tmp` in the port's container, with a test), pushed e9968eb, and resumed with the recorded command (no `--redo`, so harden continues where it was).
 - Still open for the agents: 25 `zoneinfo.ZoneInfoFile` differences on hand-built tar files (CPython raises RecursionError after ~330 chained headers) and 2 `_tzdata_impl._load_tzdata`. If the RecursionError ones end up held, they are a host artifact (they depend on the recursion limit) and fit the harmless rule. `_load_tzdata('UTC')` failing would not, and would be held for the user.
+
+## Dec 9: harness bug #281 (timed-out sessions shown as $0.00)
+
+- Debugger sessions 92 and 95 (task long1, ZoneInfoFile tar chains) each hit the 2-hour limit and were logged at ~$0.00. Usage only arrives when `claude -p` finishes, so the run's ~$48 total leaves out about 4 hours of debugger time.
+- Fix #281: timed-out sessions are counted as `uncosted_sessions` and the totals say so. The running orchestrator picks this up at its next launch; sessions 92 and 95 predate it and stay uncounted, which the final report will mention by hand.
+- 09:31: main_differential is still 27 kinds. fix-long1-2 was rejected because it broke `rrule.count` (17 raised→returned, 1 count 3→7), so that change never reached main. long1 is bounded by max_attempts=5, after which the harness blocks it.
