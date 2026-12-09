@@ -51,7 +51,7 @@ def _portwright_install(scope, native, run_main):
         return level
 
     class Loader:
-        # runpy needs a spec and get_code() to run a module as `python -m` (#138). The code
+        # runpy needs a spec and get_code() to run a module as `python -m` (#306). The code
         # is run_main's, which calls the port's __wrapper_main__ entry for that module.
         def create_module(self, spec):
             name = spec.name.rpartition(".")[2]
