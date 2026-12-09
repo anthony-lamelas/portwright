@@ -337,7 +337,7 @@ def _run_m(site, *args):
 
 def test_python_dash_m_runs_a_compiled_submodule(tmp_path):
     """sqlparse's test_script runs `python -m sqlparse.cli --help`: runpy needs the
-    submodule's __spec__ and its loader's get_code(), which compiled submodules lacked (#138)."""
+    submodule's __spec__ and its loader's get_code(), which compiled submodules lacked (#306)."""
     site = _package(tmp_path, MAIN_NATIVE)
     # No entry: the module runs nothing, as a module without a __main__ block.
     assert _run_m(site, "pkg.cli", "--help")[:2] == (0, "")

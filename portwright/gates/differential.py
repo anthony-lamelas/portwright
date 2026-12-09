@@ -120,7 +120,7 @@ def run_checks(
 
 def timed_out_report(progress: Path, run_timeout: float, slowest: int = 10) -> str:
     """Say which check was running when the run timed out, and which finished ones took
-    longest, so a debugger knows where the time went (#133)."""
+    longest, so a debugger knows where the time went (#302)."""
     lines = [f"check run timed out after {int(run_timeout)}s"]
     try:
         data = json.loads(progress.read_text())

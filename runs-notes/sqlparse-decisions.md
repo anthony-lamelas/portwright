@@ -22,7 +22,7 @@ under "Held for a person".
 ### 1. Reopened the blocked lexer task with 3 more attempts (2026-11-30 03:30 UTC)
 
 - **Command:** `as-porter .venv/bin/python -m portwright.cli retry --run-dir runs/sqlparse --task lexer --attempts 3 --reason "Four of its five attempts were spent on a harness bug (#111, fixed) ... Lexer.set_SQL_REGEX must accept keywords.PROCESS_AS_KEYWORD (and token types) as rule actions, as the original does."`
-- **Why:** attempts 1-4 failed on harness bug #111 (the checks build arguments with `sqlparse.parse`, a later task's API, and the worker crashed on the partial port), not on the lexer. With #111 fixed, attempt 5 went from 431 kinds of difference to 2, both real: `Lexer.set_SQL_REGEX` raises where the original accepts `keywords.PROCESS_AS_KEYWORD` as a rule action. The `retry` command (#112) was added for this; it keeps the workspace, so the next debugger builds on attempt 5.
+- **Why:** attempts 1-4 failed on harness bug #111 (the checks build arguments with `sqlparse.parse`, a later task's API, and the worker crashed on the partial port), not on the lexer. With #111 fixed, attempt 5 went from 431 kinds of difference to 2, both real: `Lexer.set_SQL_REGEX` raises where the original accepts `keywords.PROCESS_AS_KEYWORD` as a rule action. The `retry` command (#300) was added for this; it keeps the workspace, so the next debugger builds on attempt 5.
 - **Alternative rejected:** approving the two differences. They are a different exception type on ordinary documented input (custom lexer rules, as sqlparse's docs show), so they are crucial and must be fixed, not approved. Also rejected: `--redo port`, which would throw away the lexer work.
 
 
@@ -69,7 +69,7 @@ under "Held for a person".
 - **Why:** formatter_cli blocked after 5 attempts with one kind of difference left: `sqlparse.cli`'s repr has no `from '<path>/cli.py'`, because the port's module is compiled. It's the same host artifact as decisions 3 and 5, and three debuggers proposed it without changing code.
 - **Alternative rejected:** a fake `__file__`. A harness rule that treats a module's source path in its repr as a host artifact would stop this recurring module by module. That's worth a harness issue after the run, not mid-run.
 
-### 9. Fixed module reprs in the harness (#113) instead of approving them one by one, and reopened formatter_cli (2026-11-30 23:10 UTC)
+### 9. Fixed module reprs in the harness (#301) instead of approving them one by one, and reopened formatter_cli (2026-11-30 23:10 UTC)
 
 - **Command:** `as-porter .venv/bin/python -m portwright.cli retry --run-dir runs/sqlparse --task formatter_cli --attempts 2 --reason "Module reprs no longer include the source file path (harness fix #113) ..."`
 - **Why:** formatter_cli blocked again on `sqlparse.filters`'s repr, the same host artifact as the approved `cli`, `engine` and `engine.grouping` reprs, now in another module. Every new seed reaches a different module. The comparison now records a module's repr without ` from '<path>'`, which fixes them all at once. The three earlier approvals stay; they're harmless.
@@ -86,19 +86,19 @@ under "Held for a person".
 
 - Run stopped cleanly (SIGTERM) during the port phase; no porter or gate containers left; no fallback check-ins or watchers remain.
 - Gates so far: upstream_baseline, self_comparison (after #110), coverage 86.1%, canaries 150/150; design done (6 tasks: lexer, sql, engine, filters_basic, filters_indent, formatter_cli).
-- Lexer task: attempts 5 of 8 (3 extra from `retry`, #112). Its 6th attempt (debugger, session 14) was interrupted just after starting; the board shows it claimed, and a resume frees the claim and reruns attempt 6. Open problem: two real differences, `Lexer.set_SQL_REGEX` raising where the original accepts `keywords.PROCESS_AS_KEYWORD` as a rule action. Other tasks wait on the lexer.
-- Harness fixes pushed on this branch: #110 (stubs raising NotImplementedError exempt from the reach rule), #111 (argument expressions needing a later task's API are deferred while porting is partial), #112 (`portwright.cli retry`).
+- Lexer task: attempts 5 of 8 (3 extra from `retry`, #300). Its 6th attempt (debugger, session 14) was interrupted just after starting; the board shows it claimed, and a resume frees the claim and reruns attempt 6. Open problem: two real differences, `Lexer.set_SQL_REGEX` raising where the original accepts `keywords.PROCESS_AS_KEYWORD` as a rule action. Other tasks wait on the lexer.
+- Harness fixes pushed on this branch: #110 (stubs raising NotImplementedError exempt from the reach rule), #111 (argument expressions needing a later task's API are deferred while porting is partial), #300 (`portwright.cli retry`).
 - Resume (as root, from /home/user/portwright, Docker running — `portwright-start-docker` if not):
   `nohup setsid bash -c "bash /tmp/claude-0/run.sh; echo EXIT \$?" > /tmp/claude-0/run.log 2>&1 < /dev/null & disown`
   where /tmp/claude-0/run.sh is: `unset ANTHROPIC_API_KEY; exec as-porter env -u ANTHROPIC_API_KEY .venv/bin/python -m portwright.cli run --run-dir runs/sqlparse --lib sqlparse --module sqlparse --source target/src/sqlparse --package sqlparse --tests tests --url https://github.com/andialbrecht/sqlparse --auth subscription --wait --also-python 3.13 --dependents sqlparse`
 
 ## Harden: timeouts and crashes in the long1 fix loop (20:15–22:15 UTC)
 
-- The differential gate timed out in harden (pytest exit -1), and the debuggers couldn't see why. I fixed the harness to name the check that was running (#133).
-- Rounds 3–5 then showed 3 "crashed" differences on unrelated inputs, which no debugger reproduced. Both workers were near their 1 GiB cap, because they keep every returned object for the whole run. I fixed the harness to give each check fresh workers (#134).
-- #134 restarted the workers for each of the regression replay's 3318 parametrized cases, which caused the 21:27 and 21:57 timeouts. The arbiter's rule calling those timeouts a port slowdown rests on that harness bug, not on the port. I fixed it by restarting only between check functions (#135).
+- The differential gate timed out in harden (pytest exit -1), and the debuggers couldn't see why. I fixed the harness to name the check that was running (#302).
+- Rounds 3–5 then showed 3 "crashed" differences on unrelated inputs, which no debugger reproduced. Both workers were near their 1 GiB cap, because they keep every returned object for the whole run. I fixed the harness to give each check fresh workers (#303).
+- #303 restarted the workers for each of the regression replay's 3318 parametrized cases, which caused the 21:27 and 21:57 timeouts. The arbiter's rule calling those timeouts a port slowdown rests on that harness bug, not on the port. I fixed it by restarting only between check functions (#304).
 - No differences were approved or held by me in this stretch.
-- 00:45: the first gate with #136 showed the crash's cause: "memory allocation of 47502 bytes failed" (exit -6). The round-4 debugger traced it to a port bug: each `Lexer.get_tokens` generator cloned every compiled regex (about 1.3 MB each), and fixed it in `lexer.rs`.
+- 00:45: the first gate with #305 showed the crash's cause: "memory allocation of 47502 bytes failed" (exit -6). The round-4 debugger traced it to a port bug: each `Lexer.get_tokens` generator cloned every compiled regex (about 1.3 MB each), and fixed it in `lexer.rs`.
 - About 01:00 the container restarted and the run died before that fix was gated. I started Docker, and keepalive relaunched the run at 01:08, back into harden.
 - 01:4x: paused at the user's request, relayed by the coordinating session, in harden (long1 fix loop), after 79 sessions, about $36.71 API-equivalent. At 01:35 the gate still showed 1 kind of difference. To continue: `portwright.cli run ... --redo harden` with keepalive, per docs/supervising-runs.md.
 - 2026-12-08 20:37: resumed at the user's request, relayed by the coordinating session. The run directory and port were intact after the 6-day pause. I relaunched with the recorded command and no `--redo`, since it was paused rather than stopped, and it went back into harden cycle 1.
@@ -110,19 +110,19 @@ under "Held for a person".
 - One holdout test fails (537/538); harden cycle 2 started at 22:04 to work on it.
 - 81 sessions, ~$37.14 API-equivalent. No decisions needed so far.
 
-## 2026-12-09 02:10 UTC — the container restart, the usage limit, and harness fix #138
+## 2026-12-09 02:10 UTC — the container restart, the usage limit, and harness fix #306
 
 - The surrogate fix (session 82) cleared all 230 long2 differences. Main parity held at 23:10 (2,000,042 calls) and 23:52 (2,064,754 calls). Upstream 447/447 and fuzz were clean.
 - The holdout `test_cli.py::test_script` (`python -m sqlparse.cli --help`) failed through 3 harden cycles. Debugger session 83 found it can't be fixed in the port: compiled submodules have no `__spec__`, and the package root's loader has no `get_code()`, which runpy needs. It asked for a person and did not use a code-object hack.
 - Session 84 hit the 5-hour usage limit at 23:59. The container then restarted and the run died. At 01:44 I started Docker and keepalive relaunched it.
-- Decision: treat this as a harness gap, not a difference to approve. Fixed it as #138 (c8d017d). Compiled submodules get a spec whose loader runs the port's `__wrapper_main__` entry, and the root's finder serves `<package>.__main__`. Documented in prompts/_shared.md, with tests in tests/test_package_root.py (102 affected tests pass as ubuntu).
+- Decision: treat this as a harness gap, not a difference to approve. Fixed it as #306 (c8d017d). Compiled submodules get a spec whose loader runs the port's `__wrapper_main__` entry, and the root's finder serves `<package>.__main__`. Documented in prompts/_shared.md, with tests in tests/test_package_root.py (102 affected tests pass as ubuntu).
 - 02:08: paused and relaunched with the recorded command. The run adopted the new package root and is back in harden cycle 1. The next debugger can add `__wrapper_main__` (`"__main__"` → `cli.main`, exiting with its result).
 
 ## 2026-12-09 10:20 UTC: run finished; py3.13 gate fixed by merging main
 
-- The run finished at 10:00 with "matched on what was tested": main differential, 447/447 upstream, holdout 538/538 (#138 worked), drop_in (2 dependents, 4208 tests, none regressed), canaries 150/150, coverage 86.1%, Rust mutation 76%, fuzz clean, performance 9 faster / 0 slower.
+- The run finished at 10:00 with "matched on what was tested": main differential, 447/447 upstream, holdout 538/538 (#306 worked), drop_in (2 dependents, 4208 tests, none regressed), canaries 150/150, coverage 86.1%, Rust mutation 76%, fuzz clean, performance 9 faster / 0 slower.
 - differential_py3.13 failed with "Frozen object named 'importlib.machinery' is invalid". As the parent instructed, I merged origin/main (25b4da7), taking main's portwright/compare/worker.py.
-- Main's dateutil #115 (`bad_argument`) is the same fix as my #111, and main's dateutil #113 (modules compared by `__name__`) covers my #113. I took main's code for both and noted the overlap in harness-issues. Issue numbers 112 and 113 are now used twice (sqlparse and dateutil), and that is for the parent to renumber.
+- Main's dateutil #115 (`bad_argument`) is the same fix as my #111, and main's dateutil #113 (modules compared by `__name__`) covers my #301 (first logged as #113). I took main's code for both and noted the overlap in harness-issues. Issue numbers 112 and 113 were then used twice (sqlparse and dateutil). At the merge into main, sqlparse's 112, 113, 133–136, 138 and 139 were renumbered 300–307.
 - I then reran the report phase (`--redo report`) to rerun the py3.13 gate. Affected tests pass as ubuntu (71 passed).
 
 ## 2026-12-09 10:45 UTC: py3.13 rerun and publication

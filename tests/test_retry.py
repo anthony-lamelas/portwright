@@ -1,4 +1,4 @@
-"""A blocked task can get more attempts after a harness fix (#112)."""
+"""A blocked task can get more attempts after a harness fix (#300)."""
 
 import json
 

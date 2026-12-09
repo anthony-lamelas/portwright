@@ -271,7 +271,7 @@ def command_grant(options) -> int:
 
 
 def command_retry(options) -> int:
-    """Give a blocked task more attempts, as a person's answer after a harness fix (#112).
+    """Give a blocked task more attempts, as a person's answer after a harness fix (#300).
 
     A task blocks after its attempts run out. When a harness bug, not the port, used
     them up (sqlparse's lexer spent four on #111), there was no way back but editing

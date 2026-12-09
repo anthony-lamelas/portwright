@@ -67,7 +67,7 @@ def serve(connection: socket.socket, module: str, path: str) -> None:
         if not hung_up and process.returncode != 0:
             # The worker died on its own, as a Rust abort or a crash does. Say how, in place
             # of the reply it never sent: through the socket the comparison can't see the
-            # exit status or stderr, and debuggers were left guessing at "crashed" (#136).
+            # exit status or stderr, and debuggers were left guessing at "crashed" (#305).
             report = {"kind": "crashed", "returncode": process.returncode,
                       "stderr": kept.decode("utf-8", "replace")[-STDERR_KEPT:]}
             try:

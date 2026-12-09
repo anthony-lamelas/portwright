@@ -176,7 +176,7 @@ class Worker:
         if line is not None:
             outcome = json.loads(line)
             if outcome.get("kind") == "crashed":
-                # A worker host's report that the worker died (#136): its connection is
+                # A worker host's report that the worker died (#305): its connection is
                 # done, so the next call starts a new worker, as after any crash.
                 self._kill()
             return outcome
@@ -384,7 +384,7 @@ class Session:
         sqlparse's harden phase the port's worker, which used about 1.4x the original's
         memory per object, reached the 1 GiB cap first and died on whatever call came
         next: three unrelated inputs where the original returned normally, which no
-        debugger could reproduce (#134). Called between checks; no object passes from
+        debugger could reproduce (#303). Called between checks; no object passes from
         one check to the next. The new workers start here rather than at the next call,
         which would take the restart for a crash and drop that call's result.
         """

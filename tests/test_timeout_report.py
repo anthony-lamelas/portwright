@@ -1,5 +1,5 @@
-"""A check run that times out says which check was running (#133), and each check gets
-fresh workers (#134).
+"""A check run that times out says which check was running (#302), and each check gets
+fresh workers (#303).
 
 The differential gate used to report only "check run timed out", so in sqlparse's
 harden phase two debuggers sped up code they guessed at without knowing which check
@@ -52,7 +52,7 @@ def test_a_timed_out_run_reports_the_hanging_check(tmp_path):
 
 def test_each_check_gets_fresh_workers(tmp_path):
     """Workers keep every object calls return, so one worker per run piled them up
-    toward the memory cap until the port's died on an unrelated call (#134)."""
+    toward the memory cap until the port's died on an unrelated call (#303)."""
     library = tmp_path / "toy"
     library.mkdir()
     (library / "toy.py").write_text("kept = []\ndef push():\n    kept.append(bytearray(1000))\n    return len(kept)\n")
@@ -73,7 +73,7 @@ def test_each_check_gets_fresh_workers(tmp_path):
 
 def test_parametrized_cases_share_workers(tmp_path):
     """Restarting the workers for each of a replay's thousands of cases timed the gate
-    out (#135), so a function's cases share them."""
+    out (#304), so a function's cases share them."""
     library = tmp_path / "toy"
     library.mkdir()
     (library / "toy.py").write_text("kept = []\ndef push():\n    kept.append(1)\n    return len(kept)\n")
@@ -95,7 +95,7 @@ def test_parametrized_cases_share_workers(tmp_path):
 
 def test_worker_host_reports_how_a_worker_died(tmp_path, monkeypatch):
     """Through the port host's socket a dead worker was only "crashed", with no exit
-    status or output, so no debugger could tell an out-of-memory abort from a bug (#136)."""
+    status or output, so no debugger could tell an out-of-memory abort from a bug (#305)."""
     import json
     import socket
     import threading
