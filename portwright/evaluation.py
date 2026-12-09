@@ -264,7 +264,7 @@ def add_regressions(checks: str | Path, divergences: dict) -> int:
     added = 0
     for entry in divergences.values():
         item = entry.get("input")
-        if item and json.dumps(item, sort_keys=True) not in known:
+        if item and not _PROBE_TARGET.search(str(item.get("target", ""))) and json.dumps(item, sort_keys=True) not in known:
             existing.append(item)
             known.add(json.dumps(item, sort_keys=True))
             added += 1

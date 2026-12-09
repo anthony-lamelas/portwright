@@ -355,7 +355,8 @@ def test_a_probe_difference_is_not_saved_as_a_replayable_input(compare):
     with pytest.raises(Divergence):
         session.same("f")
     probes = {name: entry for name, entry in session.divergences.items() if "[round trip]" in name}
-    assert probes and all("input" not in entry for entry in probes.values())
+    # Main's design (#136): the saved input is the top-level call that led to the probe.
+    assert probes and all(entry.get("input", {}).get("target", "f") == "f" for entry in probes.values())
 
 
 def test_saved_regressions_drop_probe_labels(tmp_path):

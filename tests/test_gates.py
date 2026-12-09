@@ -48,7 +48,7 @@ def test_apis_whose_original_only_raises_need_only_be_called(tmp_path):
     )
     raise_only = raise_only_api(tmp_path)
     assert raise_only == ["filter.Filter.filter", "filter.Filter.other"]
-    stats = {name: {"calls": 50, "returned": 0, "raised": 50}
+    stats = {name: {"calls": 50, "returned": 0, "raised": {"ValueError": 50}}
              for name in ["filter.Filter.filter", "filter.Filter.other", "filter.Filter.real"]}
     reach = _reach_problems(stats, ["filter.Filter", *stats], raise_only)
     assert list(reach["rarely_returned"]) == ["filter.Filter.real"]
