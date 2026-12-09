@@ -109,3 +109,11 @@ under "Held for a person".
 - 21:47 PASS main_differential (no differences across 2,023,522 calls), 447/447 upstream tests, fuzz clean (6 targets x 120s).
 - One holdout test fails (537/538); harden cycle 2 started at 22:04 to work on it.
 - 81 sessions, ~$37.14 API-equivalent. No decisions needed so far.
+
+## 2026-12-09 02:10 UTC — the container restart, the usage limit, and harness fix #137
+
+- The surrogate fix (session 82) cleared all 230 long2 differences. Main parity held at 23:10 (2,000,042 calls) and 23:52 (2,064,754 calls). Upstream 447/447 and fuzz were clean.
+- The holdout `test_cli.py::test_script` (`python -m sqlparse.cli --help`) failed through 3 harden cycles. Debugger session 83 found it can't be fixed in the port: compiled submodules have no `__spec__`, and the package root's loader has no `get_code()`, which runpy needs. It asked for a person and did not use a code-object hack.
+- Session 84 hit the 5-hour usage limit at 23:59. The container then restarted and the run died. At 01:44 I started Docker and keepalive relaunched it.
+- Decision: treat this as a harness gap, not a difference to approve. Fixed it as #137 (c8d017d). Compiled submodules get a spec whose loader runs the port's `__wrapper_main__` entry, and the root's finder serves `<package>.__main__`. Documented in prompts/_shared.md, with tests in tests/test_package_root.py (102 affected tests pass as ubuntu).
+- 02:08: paused and relaunched with the recorded command. The run adopted the new package root and is back in harden cycle 1. The next debugger can add `__wrapper_main__` (`"__main__"` → `cli.main`, exiting with its result).
