@@ -1,0 +1,3 @@
+This is an experimental, unofficial Rust port of dateutil (https://github.com/dateutil/dateutil), at commit a78cbd81d5d03b5f126eb36edb92bca78972c804.
+It isn't affiliated with or endorsed by the original authors.
+The original's license is in LICENSE.upstream.
