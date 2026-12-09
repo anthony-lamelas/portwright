@@ -101,6 +101,18 @@ class Outcome:
     loaded_from: str = ""
 
 
+def pytest_command(python: Path, dependent: dict, tree: Path, junit: Path) -> list[str]:
+    """The dependent's own tests, named from its own folder.
+
+    ``--rootdir`` because a dependent with no pytest config of its own (litecli) let
+    pytest walk up to the work folder's parents. When those held a config, test names
+    took in the run's folder (``...original-1.tree.tests...``), so no test matched
+    between runs and every one counted as flaky.
+    """
+    return [str(python), "-m", "pytest", *dependent.get("tests", []), "-p", "no:cacheprovider", "-q",
+            f"--rootdir={tree}", f"--junitxml={junit}", *dependent.get("pytest_args", [])]
+
+
 def read_junit(path: Path) -> dict[str, tuple[str, str]]:
     tests: dict[str, tuple[str, str]] = {}
     for case in ElementTree.parse(path).getroot().iter("testcase"):
@@ -220,8 +232,7 @@ class Runner:
         shutil.copytree(source, tree, ignore=shutil.ignore_patterns(".git"))
         junit = place / "junit.xml"
         junit.unlink(missing_ok=True)
-        command = [str(python), "-m", "pytest", *dependent.get("tests", []), "-p", "no:cacheprovider", "-q",
-                   f"--junitxml={junit}", *dependent.get("pytest_args", [])]
+        command = pytest_command(python, dependent, tree, junit)
         # The venv's bin first, so tests that run the dependent's own command-line tools find them.
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONHASHSEED": "0",
                "VIRTUAL_ENV": str(python.parent.parent), "PATH": f"{python.parent}{os.pathsep}{os.environ.get('PATH', '')}"}
