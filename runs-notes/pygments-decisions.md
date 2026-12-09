@@ -287,3 +287,5 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
   - Python 3.13 renamed `re.error` to `re.PatternError`, keeping `re.error` as an alias. The port can't import `re` (the user's Dec 1 ruling), so it raises its own exception class named `error`.
   - On 3.12 the comparison matches it by name and passes. But `except re.error` in caller code may not catch the port's class on either version.
   - **Held for the user, not approved:** this ties to the user's re/enum ruling and to exception catchability.
+  - **Confirmed on 3.12** against the built port: `shebang_matches('#!/usr/bin/env python', '(')` raises a class reporting module `re`, name `error`, with MRO `error → Exception`. `isinstance(e, re.error)` is False, so `except re.error` doesn't catch it on 3.12 either.
+  - The comparison matched it only because it compares classes by module and name. That's a comparison gap worth a harness item; the port can't fix this without importing `re`. Held for the user.
