@@ -308,3 +308,21 @@ def test_links_and_pipes_in_a_port_are_refused_not_read(tmp_path):
     assert "pipe.rs: links and special files" in problems and "link.rs: links and special files" in problems
     hashes = hash_tree(port)
     assert hashes["crates/core/src/pipe.rs"] == "special" and hashes["crates/core/src/link.rs"].startswith("link:")
+
+
+def test_a_resumed_run_ends_the_containers_a_killed_run_left(tmp_path):
+    """A SIGKILLed run's gate containers watch its heartbeat file. The resumed run must
+    not keep that file alive, and deleting it is what ends them (#114)."""
+    from portwright import sandbox_watchdog
+
+    folder = tmp_path / "heartbeat"
+    first = resources.fresh_heartbeat(folder)
+    first.beat()
+    old_file = str(first.path)
+    _, seen = sandbox_watchdog.stale(old_file, 180, False)
+    assert seen
+    second = resources.fresh_heartbeat(folder)
+    second.beat()
+    assert second.path != first.path
+    assert sandbox_watchdog.stale(old_file, 180, seen)[0], "the old run's containers would keep running"
+    assert not sandbox_watchdog.stale(str(second.path), 180, False)[0]

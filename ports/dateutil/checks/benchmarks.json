@@ -1,0 +1,90 @@
+[
+ {
+  "name": "parse_iso",
+  "target": "parser.parse",
+  "args": [
+   "2003-09-25T10:49:41.5-03:00"
+  ],
+  "kwargs": {}
+ },
+ {
+  "name": "parse_text",
+  "target": "parser.parse",
+  "args": [
+   "Thursday, 25 September 2003 at 10:49pm EST"
+  ],
+  "kwargs": {
+   "fuzzy": true
+  }
+ },
+ {
+  "name": "parse_dayfirst",
+  "target": "parser.parse",
+  "args": [
+   "10/09/2003 10:36:28"
+  ],
+  "kwargs": {
+   "dayfirst": true
+  }
+ },
+ {
+  "name": "isoparse",
+  "target": "parser.isoparse",
+  "args": [
+   "2018-08-01T12:34:56.789+05:30"
+  ],
+  "kwargs": {}
+ },
+ {
+  "name": "easter_loop",
+  "target": "easter.easter",
+  "args": [
+   2024,
+   3
+  ],
+  "kwargs": {}
+ },
+ {
+  "name": "gettz_name",
+  "target": "tz.gettz",
+  "args": [
+   "America/New_York"
+  ],
+  "kwargs": {}
+ },
+ {
+  "name": "tzstr",
+  "target": "tz.tzstr",
+  "args": [
+   "EST5EDT,M3.2.0,M11.1.0"
+  ],
+  "kwargs": {}
+ },
+ {
+  "name": "rrulestr",
+  "target": "rrule.rrulestr",
+  "args": [
+   "DTSTART:20200101T090000\nRRULE:FREQ=DAILY;COUNT=50"
+  ],
+  "kwargs": {}
+ },
+ {
+  "name": "tzoffset",
+  "target": "tz.tzoffset",
+  "args": [
+   "X",
+   3600
+  ],
+  "kwargs": {}
+ },
+ {
+  "name": "tzrange",
+  "target": "tz.tzrange",
+  "args": [
+   "EST",
+   -18000,
+   "EDT"
+  ],
+  "kwargs": {}
+ }
+]
