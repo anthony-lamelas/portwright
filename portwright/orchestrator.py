@@ -590,7 +590,10 @@ class Porter:
             self.run_state.update(lambda d: d.update(regate_progress={"basis": basis, "steps": {}}))
 
         def step(name: str, run) -> list[GateResult]:
-            kept = self.run_state.read()["regate_progress"]["steps"].get(name)
+            steps = self.run_state.read()["regate_progress"]["steps"]
+            kept = steps.get(name)
+            if kept is None and "checks" in steps:  # kept before each checks gate was its own step
+                kept = [gate for gate in steps["checks"] if gate["name"] == name] or None
             if kept is not None:
                 self._log(f"  {name}: kept from the interrupted re-gate")
                 return [GateResult(**gate) for gate in kept]
