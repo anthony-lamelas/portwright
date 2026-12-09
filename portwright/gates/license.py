@@ -45,11 +45,33 @@ all-features = false
 """
 
 
+SPDX_ID = re.compile(r"SPDX-License-Identifier:\s*(.+)", re.IGNORECASE)
+SPDX_OPERATORS = {"OR", "AND", "WITH", "(", ")"}
+
+
+def _spdx_permissive(license_text: str) -> bool:
+    """True if the text names licenses only by SPDX tags, and every tag is one we allow.
+
+    tomli's LICENSE-HEADER is the header its source files carry
+    (``SPDX-License-Identifier: MIT``), not license wording (#201)."""
+    expressions = SPDX_ID.findall(license_text)
+    if not expressions:
+        return False
+    allowed = {name.casefold() for name in ALLOWED}
+    for expression in expressions:
+        tokens = expression.replace("(", " ( ").replace(")", " ) ").split()
+        ids = [token for token in tokens if token.upper() not in SPDX_OPERATORS]
+        # "MIT AND GPL-2.0" needs both; refuse any expression with an id we don't allow.
+        if not ids or any(token.casefold() not in allowed and token != "LLVM-exception" for token in ids):
+            return False
+    return True
+
+
 def is_permissive(license_text: str) -> bool:
     text = " ".join(license_text.split()).casefold()  # wording wraps differently file to file
     if any(marker.casefold() in text for marker in COPYLEFT_MARKERS):
         return False
-    return any(marker.casefold() in text for marker in PERMISSIVE_MARKERS)
+    return any(marker.casefold() in text for marker in PERMISSIVE_MARKERS) or _spdx_permissive(license_text)
 
 
 def license_files(source) -> list[Path]:
