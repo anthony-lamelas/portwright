@@ -325,3 +325,14 @@ def test_the_arbiter_accepts_a_librarys_domain_review_so_the_run_doesnt_stop(sou
     with pytest.raises(Exception, match="gaps a person should look at"):
         porter._phase_checks()
     assert not any(call.startswith("arbiter") for call in held.calls)
+
+
+def test_a_failed_optional_conformance_gate_is_not_a_match():
+    """#140: drop_in, plain_replay and differential_pyX failures used to leave the result at "matched"."""
+    passing = {name: {"passed": True, "summary": "ok"} for name in ("main_integrity", "main_rust_quality", "main_license", "main_build", "main_differential", "main_upstream_tests", "holdout_tests", "fuzz")}
+    state = {"stopped": None, "gates": dict(passing, performance={"passed": False, "summary": "the agent changed nothing"})}
+    assert verdict(state)[0] == "matched on what was tested"
+    for name in ("drop_in", "plain_replay", "differential_py3.13"):
+        state = {"stopped": None, "gates": dict(passing, **{name: {"passed": False, "summary": "broke"}})}
+        result, reasons = verdict(state)
+        assert result == "not conforming" and any(name in reason for reason in reasons)

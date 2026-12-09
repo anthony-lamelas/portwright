@@ -289,3 +289,7 @@ With both fixes and this approval, the re-gate of the kept attempt shows no unap
   - **Held for the user, not approved:** this ties to the user's re/enum ruling and to exception catchability.
   - **Confirmed on 3.12** against the built port: `shebang_matches('#!/usr/bin/env python', '(')` raises a class reporting module `re`, name `error`, with MRO `error → Exception`. `isinstance(e, re.error)` is False, so `except re.error` doesn't catch it on 3.12 either.
   - The comparison matched it only because it compares classes by module and name. That's a comparison gap worth a harness item; the port can't fix this without importing `re`. Held for the user.
+- The report phase ended at 18:42 (refuzz passed: 7 targets, 120 s each), with "Result: matched on what was tested" despite the drop_in and differential_py3.13 failures.
+  - **Decided by the agent:** fixed the verdict as harness issue #140 (failed drop_in, plain_replay or differential_pyX gates now make the result "not conforming"), then `run --redo report` so drop_in runs with uv available.
+  - Rejected alternative: edit CONFORMANCE.md by hand. The next report run would overwrite it, and other runs would keep the gap.
+  - Expected outcome: still "not conforming" until the user decides on the py3.13 `re.PatternError` item.

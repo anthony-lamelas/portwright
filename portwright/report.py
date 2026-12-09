@@ -22,6 +22,11 @@ def verdict(state: dict) -> tuple[str, list[str]]:
             reasons.append(f"`{name}` never ran.")
         elif not gate["passed"]:
             reasons.append(f"`{name}` failed: {gate['summary'][:300]}")
+    # Gates that only some runs have (#140): when they ran, they test conformance too, so a
+    # failure must not leave the headline at "matched".
+    for name in sorted(gates):
+        if (name in ("drop_in", "plain_replay") or name.startswith("differential_py")) and not gates[name]["passed"]:
+            reasons.append(f"`{name}` failed: {gates[name]['summary'][:300]}")
     return ("matched on what was tested" if not reasons else "not conforming"), reasons
 
 
