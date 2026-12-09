@@ -26,6 +26,13 @@ Run: `runs/humanize`, humanize 4.17.0 (`a95004512dde4e8f0269946bb4af754382347441
 - Command: `portwright.cli run --run-dir runs/humanize --redo report ...` (same flags as the launch).
 - Rejected: approving the plain-replay differences (they aren't port differences, and approving would hide a real cheat); publishing with failing gates; dropping `--also-python 3.13` or `--dependents`.
 
+### 3. Plain replay failed in the first rerun on a harness bug (#223): fixed, main merged, report rerun again, port published
+
+- What happened: the first `--redo report` (07:11 UTC) passed every gate except `plain_replay`, which said "the original's replay didn't finish (exit 127)". The #221 change handed the gate the original's interpreter as a host path, and the container has no such file. Fixed by mapping it with `isolation.python()` as the other gates do. Logged as #223, with a test that fails without the fix.
+- Merged origin/main (tomli and #200–#202) before the full suite, at the parent's request, so one suite run covered both changes: 506 passed, 4 xfailed. Then reran the report the same way: `as-porter env -u ANTHROPIC_API_KEY .venv/bin/python -m portwright.cli run --run-dir runs/humanize --redo report` plus the launch flags. Every gate passed. Plain replay replayed 85 calls; 15 that depend on an earlier `i18n.activate()` were skipped.
+- Published `ports/humanize` like `ports/tomli`: `runs/humanize/port` without `target/`, the nested `.git`, or the fuzz corpus and artifacts (which its fuzz `.gitignore` excludes), plus `runs/humanize/checks` without `__pycache__`.
+- Rejected: approving the exit-127 difference; publishing with plain_replay failing; running the suite before the merge and again after it (two 2h50m runs for one result).
+
 ### Python-import approvals: declined by the user (2026-12-09)
 
 The user declined `approve --python-import` for `enum`, `gettext`, `threading` and `importlib.resources` (relayed by the parent session). Nothing was approved. They are no longer held. The native workarounds stay:
