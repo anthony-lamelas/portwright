@@ -124,3 +124,11 @@ under "Held for a person".
 - differential_py3.13 failed with "Frozen object named 'importlib.machinery' is invalid". As the parent instructed, I merged origin/main (25b4da7), taking main's portwright/compare/worker.py.
 - Main's dateutil #115 (`bad_argument`) is the same fix as my #111, and main's dateutil #113 (modules compared by `__name__`) covers my #113. I took main's code for both and noted the overlap in harness-issues. Issue numbers 112 and 113 are now used twice (sqlparse and dateutil), and that is for the parent to renumber.
 - I then reran the report phase (`--redo report`) to rerun the py3.13 gate. Affected tests pass as ubuntu (71 passed).
+
+## 2026-12-09 10:45 UTC: py3.13 rerun and publication
+
+- After the merge, `--redo report` reran the Python 3.13 gate, and the checks now run on 3.13 (420,945 calls). They found 41 kinds of difference. All main gates still pass and the result is "matched on what was tested". The 3.13 gate is informational by design (README: agents don't fix what `--also-python` finds).
+- **Held for a person, not approved** (an exception type differs, so policy says hold):
+  - 38 kinds (31 `sql.Token.match` with regex=True, 7 `lexer.Lexer.set_SQL_REGEX`): an invalid pattern raises an exception whose type is named `error` on the port, while on 3.13 the original raises `re.PatternError` (3.13 renamed `re.error`). The port builds its own stand-in class named "error" (`crates/sqlparse-port-py/src/sql.rs:1327`, `lexer.rs:636`) instead of raising the interpreter's `re.error`.
+  - 3 kinds (`ArgumentParser.format_help`, `ArgumentParser.parse_args`, `cli.main` with `-h`): the help text differs because 3.13's argparse formats it differently, and the port hand-writes the 3.12 layout in `crates/sqlparse-port-core/src/cli.rs`.
+- Published `ports/sqlparse` from the port's HEAD (5be0e62, `git archive`) plus the checks (no caches), like ports/dateutil and ports/parse.
