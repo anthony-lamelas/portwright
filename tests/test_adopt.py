@@ -190,7 +190,8 @@ def test_regate_reports_gates_it_cant_run_when_the_port_doesnt_build(tmp_path, m
     porter = Porter(config, FakeAgents())
     porter._adopt_published(folder)
     porter.run_state.update(lambda d: d["phases_done"].append("intake"))
-    monkeypatch.setattr(Porter, "_judge_checks", lambda self: (True, ""))
+    for gate in ("self_comparison", "coverage", "canaries"):
+        monkeypatch.setattr(Porter, f"_{gate}", lambda self, gate=gate: GateResult(gate, True, "fine", {}))
     integrity = GateResult("integrity", False, "1 integrity problems", {})
     monkeypatch.setattr(Porter, "_verify_main", lambda self, **_: Verification(False, [integrity], site=""))
     monkeypatch.setattr(Porter, "_fuzz", lambda self: GateResult("fuzz", True, "no crashes", {}))
@@ -214,28 +215,30 @@ def test_an_interrupted_regate_keeps_the_steps_it_finished(tmp_path, monkeypatch
     porter.run_state.update(lambda d: d["phases_done"].append("intake"))
     calls = []
 
-    def judge(self):
-        calls.append("checks")
-        self.run_state.update(lambda d: d["gates"].update(
-            self_comparison=GateResult("self_comparison", True, "no differences", {}).to_dict()))
-        return True, ""
+    def gate(name):
+        return lambda self: calls.append(name) or GateResult(name, True, "fine", {})
 
     def killed(self, **_):
         raise KeyboardInterrupt  # the container restarts during the whole port's gates
-    monkeypatch.setattr(Porter, "_judge_checks", judge)
+    monkeypatch.setattr(Porter, "_self_comparison", gate("self_comparison"))
+    monkeypatch.setattr(Porter, "_coverage", gate("coverage"))
+    monkeypatch.setattr(Porter, "_canaries", lambda self: (_ for _ in ()).throw(KeyboardInterrupt))
     monkeypatch.setattr(Porter, "_verify_main", killed)
+    with pytest.raises(KeyboardInterrupt):
+        porter.regate()  # the container restarts during the planted-bug gate
+    monkeypatch.setattr(Porter, "_canaries", gate("canaries"))
     with pytest.raises(KeyboardInterrupt):
         porter.regate()
     integrity = GateResult("integrity", False, "1 integrity problems", {})
     monkeypatch.setattr(Porter, "_verify_main", lambda self, **_: calls.append("main") or Verification(False, [integrity], site=""))
     monkeypatch.setattr(Porter, "_fuzz", lambda self: calls.append("fuzz") or GateResult("fuzz", True, "no crashes", {}))
     names = [gate.name for gate in Porter(config, FakeAgents()).regate()]
-    assert calls == ["checks", "main", "fuzz"]
-    assert names[:2] == ["self_comparison", "main_integrity"]
+    assert calls == ["self_comparison", "coverage", "canaries", "main", "fuzz"]
+    assert names[:4] == ["self_comparison", "coverage", "canaries", "main_integrity"]
     # A changed port starts the re-gate over.
     (porter.paths.port / "NOTICE").write_text("changed\n")
     identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
     subprocess.run(["git", *identity, "add", "-A"], cwd=porter.paths.port, check=True)
     subprocess.run(["git", *identity, "commit", "-qm", "change"], cwd=porter.paths.port, check=True)
     Porter(config, FakeAgents()).regate()
-    assert calls == ["checks", "main", "fuzz", "checks", "main", "fuzz"]
+    assert calls == ["self_comparison", "coverage", "canaries", "main", "fuzz"] * 2

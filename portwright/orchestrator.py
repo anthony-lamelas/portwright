@@ -598,12 +598,6 @@ class Porter:
             self.run_state.update(lambda d: d["regate_progress"]["steps"].__setitem__(name, [g.to_dict() for g in gates]))
             return gates
 
-        def checks() -> list[GateResult]:
-            self._judge_checks()
-            gates = self.run_state.read()["gates"]
-            return [GateResult(name, gates[name]["passed"], gates[name]["summary"], gates[name].get("details", {}))
-                    for name in ("self_comparison", "coverage", "canaries") if name in gates]
-
         def main() -> list[GateResult]:
             # The plain replay needs the differential's matched calls, so the two go together.
             verdict = self._verify_main()
@@ -624,7 +618,10 @@ class Porter:
 
         results: list[GateResult] = []
         if any(self.paths.checks.iterdir()):
-            results += step("checks", checks)
+            # Each checks gate is its own step: the planted-bug gate alone can take half an hour.
+            results += step("self_comparison", lambda: [self._self_comparison()])
+            results += step("coverage", lambda: [self._coverage()])
+            results += step("canaries", lambda: [self._canaries()])
         main_gates = step("main", main)
         results += main_gates
         built = any(gate.name == "plain_replay" for gate in main_gates)
@@ -894,15 +891,21 @@ class Porter:
 
     # ---------------------------------------------------------------- 2. checks
 
-    def _judge_checks(self) -> tuple[bool, str]:
+    def _self_comparison(self) -> GateResult:
         config = self.config
-        self_check = self._record(
+        return self._record(
             self_comparison_gate(self.paths.checks, self.reference, api=self.api, seed=config.seed, max_examples=config.examples)
         )
-        coverage = self._record(
+
+    def _coverage(self) -> GateResult:
+        config = self.config
+        return self._record(
             coverage_gate(self.paths.checks, self.reference, minimum=config.coverage_minimum, seed=config.seed, max_examples=config.examples)
         )
-        canaries = self._record(
+
+    def _canaries(self) -> GateResult:
+        config = self.config
+        return self._record(
             canary_gate(
                 self.paths.checks, self.paths.upstream_src, config.module,
                 minimum=config.canary_minimum, sample=config.canary_sample, seed=config.seed,
@@ -911,6 +914,9 @@ class Porter:
                 unconfirmed=self._unconfirmed_canaries(),
             )
         )
+
+    def _judge_checks(self) -> tuple[bool, str]:
+        self_check, coverage, canaries = self._self_comparison(), self._coverage(), self._canaries()
         feedback = []
         if not self_check.passed:
             details = {k: self_check.details.get(k) for k in ("reach", "divergences", "output")}
