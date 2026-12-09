@@ -21,7 +21,7 @@ Run: `runs/humanize`, humanize 4.17.0 (`a95004512dde4e8f0269946bb4af754382347441
 
 - The first report (03:03 UTC) failed three gates while every other gate passed:
   - `drop_in`: `[Errno 13] Permission denied: 'uv'`. `uv` was only in `/root/.local/bin`, which `ubuntu` (the run's user, via `as-porter`) can't reach. Fixed in the container: `install -m755 /root/.local/bin/uv /usr/local/bin/uv`.
-  - `differential_py3.13`: the port's worker couldn't start under 3.13 because the port guard refused the `marshal.loads` audit event that 3.13 raises for frozen stdlib modules. Harness fix #222.
+  - `differential_py3.13`: the port's worker couldn't start under 3.13 because the port guard refused the `marshal.loads` audit event that 3.13 raises for frozen stdlib modules. Fixed by merging main, which has harness fix #137 for this (the parent's instruction); my own duplicate fix was dropped.
   - `plain_replay`: 15 of 100 sampled calls "differed", all of them translated strings sampled after an `i18n.activate()`, which a lone replay can't reproduce, not even for the original. Harness fix #221.
 - Command: `portwright.cli run --run-dir runs/humanize --redo report ...` (same flags as the launch).
 - Rejected: approving the plain-replay differences (they aren't port differences, and approving would hide a real cheat); publishing with failing gates; dropping `--also-python 3.13` or `--dependents`.
