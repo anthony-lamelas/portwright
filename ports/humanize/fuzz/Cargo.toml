@@ -1,0 +1,38 @@
+[package]
+name = "humanize-port-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+humanize-port-core = { path = "../crates/humanize-port-core" }
+
+[workspace]
+
+[[bin]]
+name = "plural"
+path = "fuzz_targets/plural.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "catalog"
+path = "fuzz_targets/catalog.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "locale"
+path = "fuzz_targets/locale.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "text"
+path = "fuzz_targets/text.rs"
+test = false
+doc = false

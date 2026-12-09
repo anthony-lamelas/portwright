@@ -245,6 +245,32 @@ def test_a_person_can_grant_a_shared_change(tmp_path):
     assert porter._shared_change_attempts("t") == 0, "answered requests no longer count toward blocking"
 
 
+def test_a_ruling_can_reopen_a_blocked_task(tmp_path):
+    """humanize: a task blocked on frozen code (an import) needed a ruling, not a grant (#220)."""
+    from portwright.cli import main
+    from portwright.orchestrator import Config, Porter
+
+    config = Config(lib="x", module="x", source=tmp_path, package_path="x", tests_path="t", url="u", run_dir=tmp_path / "run")
+    porter = Porter(config, None)
+    porter.board.add("t", ["f"])
+    porter.board.add("u", ["g"])
+    porter.board.finish("t", "blocked", "needs a change to frozen shared code, requested in two attempts")
+    porter.board.finish("u", "blocked", "gave up after 4 attempts")
+    requests = config.run_dir / "control" / "requests"
+    requests.mkdir(parents=True)
+    for n in (1, 2):
+        (requests / f"done-t-a{n}-enum.json").write_text('{"type": "shared_change", "name": "approved_imports: enum"}')
+    assert porter._shared_change_attempts("t") == 2
+    assert main(["decide", "--run-dir", str(config.run_dir), "--reopen", "t", "Build Unit natively."]) == 0
+    tasks = porter.board.tasks()
+    assert tasks["t"]["status"] == "pending" and tasks["t"]["attempts"] == 0
+    assert tasks["u"]["status"] == "blocked", "only the named task is reopened"
+    assert porter._shared_change_attempts("t") == 0, "the ruling answers the requests"
+    assert "Build Unit natively." in (config.run_dir / "control" / "human_decisions.md").read_text()
+    with pytest.raises(SystemExit):
+        main(["decide", "--run-dir", str(config.run_dir), "--reopen", "nope", "x"])
+
+
 @pytest.mark.parametrize("answer", [
     ["grant", "--reason", "Expose the constants.", "crates/x/src/lib.rs"],
     ["approve", "f outcome.args.v[0].v"],
@@ -295,3 +321,12 @@ def test_a_person_can_withdraw_an_approval(tmp_path):
     assert porter.run_state.read()["approved_differences"] == ["g outcome.kind"]
     with pytest.raises(SystemExit, match="isn't approved"):
         main(["approve", "--run-dir", run_dir, "--remove", "f outcome.args.v[0].v"])
+
+
+def test_an_api_that_always_raises_not_implemented_is_not_rarely_returning():
+    from portwright.gates.differential import _reach_problems
+    stub = {"calls": 30, "returned": 0, "raised": {"NotImplementedError": 30}, "timeout": 0, "crashed": 0}
+    mixed = {"calls": 30, "returned": 0, "raised": {"NotImplementedError": 20, "TypeError": 10}, "timeout": 0, "crashed": 0}
+    reach = _reach_problems({"f.stub": stub, "f.mixed": mixed}, ["f.stub", "f.mixed"])
+    assert "f.stub" not in reach["rarely_returned"]
+    assert "f.mixed" in reach["rarely_returned"]

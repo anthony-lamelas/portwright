@@ -1,0 +1,35 @@
+# Exact versions for mycli 2.32.2's tests, without sqlparse (the original or the port is installed separately).
+# Regenerate with: python tools/dependents/run.py --lib sqlparse --lock
+cffi==2.1.1
+cli-helpers==2.15.5
+click==8.5.1
+clickdc==0.1.1
+configobj==5.0.9
+cryptography==50.0.2
+iniconfig==2.3.1
+jaraco-classes==3.4.0
+jaraco-context==6.1.2
+jaraco-functools==4.6.0
+jeepney==0.9.0
+jinja2==3.1.6
+keyring==25.7.0
+markupsafe==3.0.4
+more-itertools==11.2.1
+packaging==26.4
+pluggy==1.7.0
+prompt-toolkit==3.0.53
+pycparser==3.12
+pycryptodomex==3.24.2
+pygments==2.21.0
+pymysql==1.2.4
+pyperclip==1.11.0
+pytest==9.2.0
+rapidfuzz==3.14.6
+secretstorage==3.5.0
+sqlglot==30.25.0
+sqlglotc==30.25.0
+tabulate==0.10.0
+termcolor==3.3.0
+typing-extensions==4.16.0
+wcwidth==0.9.5
+yaspin==3.5.1

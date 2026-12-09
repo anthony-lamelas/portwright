@@ -174,7 +174,12 @@ class Worker:
             return self._dead()
         line = self._read_line(self.timeout)
         if line is not None:
-            return json.loads(line)
+            outcome = json.loads(line)
+            if outcome.get("kind") == "crashed":
+                # A worker host's report that the worker died (#305): its connection is
+                # done, so the next call starts a new worker, as after any crash.
+                self._kill()
+            return outcome
         # A closed pipe means the process died, even if the OS hasn't marked it as
         # exited yet. Checking the process state here would misreport crashes as hangs.
         if self._closed:
@@ -371,6 +376,22 @@ class Session:
         self.reference.close()
         self.candidate.close()
 
+    def fresh_workers(self) -> None:
+        """Stop both workers, so the next call starts new ones.
+
+        A worker keeps every object a call returns, for later calls on it, and nothing
+        releases them, so over a long run both workers grew toward their memory cap. In
+        sqlparse's harden phase the port's worker, which used about 1.4x the original's
+        memory per object, reached the 1 GiB cap first and died on whatever call came
+        next: three unrelated inputs where the original returned normally, which no
+        debugger could reproduce (#303). Called between checks; no object passes from
+        one check to the next. The new workers start here rather than at the next call,
+        which would take the restart for a crash and drop that call's result.
+        """
+        self.reference.close()
+        self.candidate.close()
+        self.start()
+
     def same(self, target: str, /, *args, **kwargs):
         """Call ``target`` on both sides and raise Divergence if they differ."""
         return self._call(target, {"op": "call", "path": target}, (None, None), args, kwargs)
@@ -538,6 +559,10 @@ class Session:
             f"  reference: {_short(reference_value)}\n"
             f"  candidate: {_short(candidate_value)}"
         )
+        for side, outcome in (("reference", left), ("candidate", right)):
+            if outcome.get("kind") == "crashed" and (outcome.get("returncode") is not None or outcome.get("stderr")):
+                message += f"\n  the {side}'s worker died (exit status {outcome.get('returncode')}); the end of its stderr:\n"
+                message += "    " + (outcome.get("stderr") or "(nothing)").strip()[-1500:].replace("\n", "\n    ")
         entry["example"] = message  # Hypothesis tries the simplest failing input last
         # The saved input is the top-level call that led here. A probe or a method call
         # on a stored object isn't an API the checks can call by name: replayed alone as

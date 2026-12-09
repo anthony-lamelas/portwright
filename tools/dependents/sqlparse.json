@@ -1,0 +1,35 @@
+{
+ "lib": "sqlparse",
+ "import_name": "sqlparse",
+ "distribution": "sqlparse",
+ "python": "3.12.14",
+ "port": "ports/sqlparse",
+ "original": {
+  "git": "https://github.com/andialbrecht/sqlparse",
+  "commit": "09dbe1eec31ed1b3cd05366748865f11ba427d32"
+ },
+ "dependents": [
+  {
+   "name": "litecli",
+   "version": "1.17.1",
+   "git": "https://github.com/dbcli/litecli",
+   "commit": "5a774d6167685acd1de4091bf7efb8d2005b3596",
+   "lock": "litecli.lock",
+   "tests": ["tests"],
+   "test_requirements": ["pytest==9.2.0"]
+  },
+  {
+   "name": "mycli",
+   "version": "2.32.2",
+   "git": "https://github.com/dbcli/mycli",
+   "commit": "d46533af123ec1b1731eeafc7666598e6c791af2",
+   "lock": "mycli.lock",
+   "tests": ["mycli_test/pytests"],
+   "test_requirements": ["pytest==9.2.0"],
+   "pytest_args": ["-o", "addopts=",
+                   "--ignore=mycli_test/pytests/test_special_llm.py",
+                   "--ignore=mycli_test/pytests/test_polars_completion.py",
+                   "--ignore=mycli_test/pytests/test_polars_transform.py"]
+  }
+ ]
+}

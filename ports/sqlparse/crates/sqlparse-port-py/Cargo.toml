@@ -1,0 +1,16 @@
+[package]
+name = "sqlparse-port-py"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Python bindings for the experimental, unofficial Rust port of sqlparse."
+
+[lib]
+name = "sqlparse"
+crate-type = ["cdylib"]
+
+[dependencies]
+sqlparse-port-core = { path = "../sqlparse-port-core" }
+fancy-regex = "0.20"
+pyo3 = { version = "0.29", features = ["extension-module"] }

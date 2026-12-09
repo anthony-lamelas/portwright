@@ -1,0 +1,62 @@
+{
+ "lib": "humanize",
+ "import_name": "humanize",
+ "distribution": "humanize",
+ "python": "3.12.14",
+ "port": "ports/humanize",
+ "original": {
+  "git": "https://github.com/python-humanize/humanize",
+  "commit": "a95004512dde4e8f0269946bb4af754382347441"
+ },
+ "dependents": [
+  {
+   "name": "todoman",
+   "version": "4.6.0",
+   "git": "https://github.com/pimutils/todoman",
+   "commit": "78e35788606a0add0c4f99ceb702c3ea0d0b1346",
+   "lock": "todoman.lock",
+   "tests": [
+    "tests"
+   ],
+   "test_requirements": [
+    "pytest==9.1.1",
+    "freezegun",
+    "hypothesis",
+    "pytz"
+   ],
+   "pytest_args": [
+    "-o",
+    "addopts="
+   ]
+  },
+  {
+   "name": "shrinkray",
+   "version": "26.9.13.0",
+   "git": "https://github.com/DRMacIver/shrinkray",
+   "commit": "5fe6ee135d732e4b7758b3dbe3d91428523018fb",
+   "lock": "shrinkray.lock",
+   "tests": [
+    "tests"
+   ],
+   "test_requirements": [
+    "pytest==9.1.1",
+    "hypothesis",
+    "hypothesmith",
+    "pytest-trio",
+    "pytest-asyncio",
+    "pytest-xdist",
+    "syrupy>=5.0.0",
+    "jinja2",
+    "pygments",
+    "pexpect",
+    "pyte"
+   ],
+   "pytest_args": [
+    "-o",
+    "addopts=",
+    "-n",
+    "4"
+   ]
+  }
+ ]
+}

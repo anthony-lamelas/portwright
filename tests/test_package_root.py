@@ -309,3 +309,52 @@ def test_a_resumed_run_brings_an_older_package_root_up_to_date(tmp_path):
     porter._adopt_package_root()  # a second resume changes nothing
     log = subprocess.run(["git", "log", "--oneline"], cwd=porter.paths.port, capture_output=True, text=True).stdout
     assert log.count("package root") == 1
+
+
+MAIN_NATIVE = """
+    import sys, types
+    __all__ = ["cli"]
+    cli = types.ModuleType("pkg.cli")
+    tool = types.ModuleType("pkg.tool")
+    sys.modules["pkg.cli"] = cli
+    sys.modules["pkg.tool"] = tool
+    def _main():
+        print("main ran")
+        raise SystemExit(3)
+    def _tool():
+        print("tool ran")
+    __wrapper_main__ = {"__main__": _main, "tool": _tool}
+"""
+
+
+def _run_m(site, *args):
+    done = subprocess.run([sys.executable, "-I", "-c",
+                           f"import runpy, sys; sys.path.insert(0, {str(site)!r}); sys.argv = sys.argv[1:]; "
+                           f"runpy._run_module_as_main(sys.argv[0])", *args],
+                          capture_output=True, text=True)
+    return done.returncode, done.stdout.strip(), done.stderr
+
+
+def test_python_dash_m_runs_a_compiled_submodule(tmp_path):
+    """sqlparse's test_script runs `python -m sqlparse.cli --help`: runpy needs the
+    submodule's __spec__ and its loader's get_code(), which compiled submodules lacked (#306)."""
+    site = _package(tmp_path, MAIN_NATIVE)
+    # No entry: the module runs nothing, as a module without a __main__ block.
+    assert _run_m(site, "pkg.cli", "--help")[:2] == (0, "")
+    assert _run_m(site, "pkg.tool")[:2] == (0, "tool ran")
+
+
+def test_python_dash_m_runs_the_package(tmp_path):
+    site = _package(tmp_path, MAIN_NATIVE)
+    assert _run_m(site, "pkg")[:2] == (3, "main ran")
+
+
+def test_importing_main_runs_nothing(tmp_path):
+    site = _package(tmp_path, MAIN_NATIVE)
+    assert _run(site, "import json, pkg.__main__\nprint(json.dumps(pkg.cli.__spec__.name))") == "pkg.cli"
+
+
+def test_without_wrapper_main_the_package_cant_run(tmp_path):
+    site = _package(tmp_path, NATIVE)
+    code, _, err = _run_m(site, "pkg")
+    assert code == 1 and "pkg.__main__" in err

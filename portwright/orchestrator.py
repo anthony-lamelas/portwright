@@ -1146,7 +1146,7 @@ class Porter:
                 return MERGED
             # The next session should see the current failure, or the conflict markers it left.
             task = {**task, "failure": regated.detail}
-        if task["attempts"] >= self.config.max_attempts:
+        if task["attempts"] >= self.config.max_attempts + task.get("extra_attempts", 0):
             self._drop_target(task_id)  # its worktree stays, in case a person reopens it
             return BLOCKED, f"gave up after {task['attempts']} attempts: {task['failure'][-1500:]}"
         role = "debugger" if task["attempts"] >= self.config.debugger_after else "porter"
@@ -1659,7 +1659,9 @@ class Porter:
             verdict = self._verify_main()
             if verdict.site:
                 # A sample of matched calls again, where nothing shows the port it's compared (open item AD).
-                self._record(plain_replay_gate(verdict.site, self.config.module, verdict.samples))
+                self._record(plain_replay_gate(verdict.site, self.config.module, verdict.samples,
+                                               reference=self.reference["path"],
+                                               reference_python=self.reference.get("python")))
             self._record(self._holdout_gate(), "holdout_tests")
             if self.config.dependents:
                 self._record(self._drop_in_gate())

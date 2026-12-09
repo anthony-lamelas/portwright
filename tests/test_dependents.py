@@ -2,6 +2,7 @@
 
 import importlib.metadata
 import zipfile
+from pathlib import Path
 
 from portwright import dependents
 from portwright.dropin import make_drop_in
@@ -84,3 +85,23 @@ def test_module_aliases_bind_an_import_name_to_the_library(tmp_path):
     runner.config = {"module_aliases": {"bad name; import os": "json"}}
     with pytest.raises(ValueError):
         runner.write_aliases(python)
+
+
+def test_test_names_dont_depend_on_where_the_run_folder_is(tmp_path):
+    import subprocess
+    import sys
+
+    from portwright.dependents import pytest_command, read_junit
+
+    # A config above the work folder, and a dependent with none of its own (litecli).
+    (tmp_path / "pytest.ini").write_text("[pytest]\n")
+    names = []
+    for label in ("original-1", "original-2"):
+        tree = tmp_path / "runs" / "dep" / label / "tree"
+        (tree / "tests").mkdir(parents=True)
+        (tree / "tests" / "test_a.py").write_text("def test_one():\n    pass\n")
+        junit = tree.parent / "junit.xml"
+        command = pytest_command(Path(sys.executable), {"tests": ["tests"]}, tree, junit)
+        subprocess.run(command, cwd=tree, capture_output=True, check=True)
+        names.append(set(read_junit(junit)))
+    assert names[0] == names[1] == {"tests.test_a::test_one"}

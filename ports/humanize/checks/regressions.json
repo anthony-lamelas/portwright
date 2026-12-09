@@ -1,0 +1,12 @@
+[
+ {
+  "target": "GNUTranslations [round trip]",
+  "args": [],
+  "kwargs": {}
+ },
+ {
+  "target": "NullTranslations [round trip]",
+  "args": [],
+  "kwargs": {}
+ }
+]
