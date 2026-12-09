@@ -99,3 +99,10 @@ exec as-porter env -u ANTHROPIC_API_KEY .venv/bin/python -m portwright.cli run "
 - Cause: a harness encoding bug. `compare.worker.canon` used `type(value) is type`, so an ABCMeta class was encoded as a callable. Fixed in `canon` with `isinstance(value, type)` (#242), with a test. 51 tests pass in test_compare and test_partial_waiting, run as ubuntu.
 - Decided by the agent: `portwright reopen expressions --attempts 2 --reason "Harness fix #242 ..."`. Reason: both sides return the same class; only the harness's encoding of it differed. Rejected alternative: approving the filed difference. That would also approve the label on real differences, and the metaclass isn't behavior ordinary callers depend on.
 - Possible gap noted, not acted on: `isinstance(SomePyparsingClass, abc.ABCMeta)` is False in the port. Tracked under the filed difference for the final review.
+
+### Container restart, a double launch, and harness fix #243 (23:45 to 23:55 UTC, Dec 9)
+- A container restart at about 23:44 killed the run and Docker while `enhancers` session 40 was at its gate. Docker restarted on the first try. I relaunched the run by hand and re-armed keepalive, which also relaunched it within a second.
+- The second run (pid 870) found `enhancers` claimed by the first (pid 823), stopped with exit 2, and overwrote `run.pid` and `run_exit.json`. Keepalive then saw "ended on purpose" and stopped watching, while pid 823 kept porting (session 41).
+- Fixed in the harness (#243): `run` takes a lock on `control/run.lock` and refuses with exit 7, touching nothing, if another run holds it. Test added; 12 tests pass in test_keepalive, run as ubuntu.
+- Decided by the agent: pointed `control/run.pid` back at the live pid 823 and removed the stale `run_exit.json` written by the exited pid 870. These are control files, not checks. Rejected alternative: pausing and relaunching, which would have thrown away session 41's work in progress.
+- Lesson for supervision: after a restart, re-arm keepalive and let it relaunch, rather than relaunching by hand as well.

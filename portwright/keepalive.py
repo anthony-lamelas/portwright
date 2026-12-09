@@ -16,6 +16,7 @@ keepalive also keeps the session busy, which is what kept containers from restar
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import shlex
@@ -48,10 +49,44 @@ def _control(run_dir: Path) -> Path:
     return Path(run_dir).resolve() / "control"
 
 
-def record_launch(run_dir: Path, argv: list[str]) -> None:
-    """Called by ``run``: how to start this run again, and that this process is it."""
+LOCK = "run.lock"
+# Held open for the life of the process that holds the run's lock.
+_held_locks: dict[Path, object] = {}
+
+
+class AlreadyRunning(Exception):
+    """Another ``run`` process holds this run directory."""
+
+
+def claim(run_dir: Path) -> None:
+    """Take the run directory's lock for the life of this process, or raise AlreadyRunning.
+
+    A relaunch by hand and keepalive's own relaunch after a restart started two runs in
+    one directory at once (#243). The second found the first's task claimed, stopped,
+    and overwrote run.pid and run_exit.json on the way out, so status and keepalive
+    read the live run as having ended on purpose. The lock is the operating system's,
+    so it goes away with the process, even after a kill or a restart.
+    """
     control = _control(run_dir)
     control.mkdir(parents=True, exist_ok=True)
+    if control in _held_locks:
+        return
+    stream = open(control / LOCK, "a")
+    try:
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        stream.close()
+        raise AlreadyRunning(f"another run already holds {control / LOCK}") from None
+    _held_locks[control] = stream
+
+
+def record_launch(run_dir: Path, argv: list[str]) -> None:
+    """Called by ``run``: how to start this run again, and that this process is it.
+
+    Raises AlreadyRunning, touching nothing, if another run holds the directory.
+    """
+    claim(run_dir)
+    control = _control(run_dir)
     # --redo is a one-time request: relaunching with it would redo the phase again.
     args, skip = [], False
     for arg in argv:

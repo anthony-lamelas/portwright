@@ -160,3 +160,34 @@ def test_status_is_a_short_report_for_a_check_in(tmp_path):
     assert lines[2] == "sessions: 12, ~$4.75 API-equivalent"
     assert "held for a person: 1" in report
     assert "line 8" in report and "line 5" not in report and "sk-ant-" not in report
+
+
+def test_a_second_run_in_the_same_directory_refuses_and_touches_nothing(tmp_path):
+    """A hand relaunch and keepalive's relaunch raced; the loser overwrote run.pid (#243)."""
+    import subprocess
+    import sys
+    import textwrap
+    from portwright import keepalive
+
+    run_dir = tmp_path / "run"
+    holder = subprocess.Popen([sys.executable, "-c", textwrap.dedent(f"""
+        import sys, time
+        from pathlib import Path
+        from portwright import keepalive
+        keepalive.record_launch(Path({str(run_dir)!r}), ["run"])
+        print("held", flush=True)
+        time.sleep(30)
+    """)], stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        before = (run_dir / "control" / keepalive.PID).read_text()
+        with pytest.raises(keepalive.AlreadyRunning):
+            keepalive.record_launch(run_dir, ["run"])
+        assert (run_dir / "control" / keepalive.PID).read_text() == before
+        assert not (run_dir / "control" / keepalive.EXIT).exists()
+    finally:
+        holder.kill()
+        holder.wait()
+    # The lock goes with the process, so a relaunch after a kill or restart works.
+    keepalive.record_launch(run_dir, ["run"])
+    assert f'"pid": {__import__("os").getpid()}' in (run_dir / "control" / keepalive.PID).read_text()

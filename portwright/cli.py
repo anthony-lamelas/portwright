@@ -77,6 +77,7 @@ def _load_or_create_config(options) -> Config:
     return config
 
 
+ALREADY_RUNNING = 7
 ROOT_REFUSAL = (
     "Portwright can't run as root: agent containers run as your user, and Claude Code refuses "
     "to skip permission prompts as root, so every agent session would fail at once. Run it as "
@@ -95,7 +96,12 @@ def command_run(options) -> int:
         sys.exit(ROOT_REFUSAL)
     from portwright import keepalive
 
-    keepalive.record_launch(Path(options.run_dir), getattr(options, "argv", None) or sys.argv[1:])
+    try:
+        keepalive.record_launch(Path(options.run_dir), getattr(options, "argv", None) or sys.argv[1:])
+    except keepalive.AlreadyRunning as busy:
+        # Leave run.pid and run_exit.json to the run that is going (#243).
+        print(f"not starting: {busy}", file=sys.stderr)
+        return ALREADY_RUNNING
     try:
         code = _command_run(options)
     except SystemExit as stop:
