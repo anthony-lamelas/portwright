@@ -15,8 +15,8 @@ This report shows the port matched the original on the inputs tested. It doesn't
 | canaries | pass | caught 150/150 planted bugs (100%, minimum 85%) |
 | cleanup | pass | Rust lines went from 14303 to 14299 (5% growth allowed) |
 | coverage | pass | checks reach 86.1% of the original (minimum 80%) |
-| differential_py3.13 | FAIL | Python 3.13: 41 kinds of difference |
-| drop_in | pass | 2 dependents, 4208 tests: none fails with the port that passed with the original |
+| differential_py3.13 | FAIL | Python 3.13: 3 kinds of difference |
+| drop_in | pass | 2 dependents, 3746 tests: none fails with the port that passed with the original |
 | fuzz | pass | no crashes in 6 targets, 120s each |
 | holdout_tests | pass | 538/538 upstream tests pass |
 | main_build | pass | the Python package builds |
@@ -34,6 +34,12 @@ This report shows the port matched the original on the inputs tested. It doesn't
 | self_comparison_after_final_review | FAIL | changes discarded, because the checks disagree with the original itself: APIs rarely returning normally: AlignedIndentFilter [round trip], ArgumentParser [round trip], DelimitedSpans [round trip], IdentifierCaseFilter [round trip], KeywordCaseFilter [round trip], Lexer [round trip], OutputPHPFilter [round trip], OutputPythonFilter [round trip], ReindentFilter [round trip], RightMarginFilter [round trip], SerializerUnicode [round trip], SpacesAroundOperatorsFilter [round trip], StripCommentsFilter [round trip], StripTrailingSemicolonFilter [round trip], StripWhitespaceFilter [round trip], TruncateStringFilter [round trip], _GeneratorContextManager [round trip], cli.__all__, formatter.__all__ |
 | self_comparison_after_review | FAIL | changes discarded, because the checks disagree with the original itself: 1 kinds of difference, 1 failed tests; APIs rarely returning normally: AlignedIndentFilter [round trip], ArgumentParser [round trip], DelimitedSpans [round trip], IdentifierCaseFilter [round trip], KeywordCaseFilter [round trip], Lexer [round trip], OutputPHPFilter [round trip], OutputPythonFilter [round trip], ReindentFilter [round trip], RightMarginFilter [round trip], SerializerUnicode [round trip], SpacesAroundOperatorsFilter [round trip], StripCommentsFilter [round trip], StripTrailingSemicolonFilter [round trip], StripWhitespaceFilter [round trip], TruncateStringFilter [round trip], _GeneratorContextManager [round trip] |
 | upstream_baseline | pass | 538/538 upstream tests pass |
+
+## Python 3.13
+`differential_py3.13` compares the finished port with the original, both on Python 3.13. It is informational: agents don't fix what it finds.
+
+- **Fixed:** 38 kinds where an invalid regex (`sql.Token.match` with `regex=True`, `lexer.Lexer.set_SQL_REGEX`) raised a stand-in class named `error`, while the original raises the interpreter's `re.error` (`re.PatternError` on 3.13). The port now raises the interpreter's own `re.error`, with `re` approved for the bindings by the user. This also fixes `except re.error` in user code on 3.12, which didn't catch the stand-in.
+- **Accepted by a person:** 3 kinds of argparse help text (`ArgumentParser.format_help`, `ArgumentParser.parse_args`, and `cli.main` with `-h`). 3.13's argparse lays out help differently, and the port matches 3.12's layout exactly. The difference is layout only, reached through `-h`, and following each Python's layout in Rust would break again with every release. It isn't entered as a harness approval, because an approval applies on every Python and would hide a real `cli.main` output difference on 3.12. So this gate still reports these 3 kinds.
 
 ## Bugs the checks didn't catch
 Planted bugs that went unnoticed are blind spots in this report.
@@ -87,6 +93,10 @@ The arbiter (an agent) or the harness made these where runs used to stop for a p
 - [final_parity] rule: Fix, don't excuse, the result-changing differences: (1) pyclass instances must pickle/copy like the original, so a round trip returns an equal object, or raises the same exception type where the original does. (2) StatementSplitter.process must yield the same number of statements as the original, including for an empty list and for token lists built from sqlparse.tokens. (3) Statement.__str__ and _pprint_tree, __all__, Lexer._keywords and DelimitedSpans.openers must return the original's values. (4) ArgumentParser.parse_args results must have the original's class hierarchy (mro length). Run the harness's differential on these before reporting done.. Why: These change ordinary results, so they were held and can't be approved. Agents keep leaving them, so this rule makes them explicit fix targets. Rejected: Approving them as internal differences.
 - [final_parity] hold `pickle/copy round-trip kinds and types (all [round trip] signatures), StatementSplitter.process value.v.length (all signatures), ArgumentParser.parse_args mro.length, __all__ length, Lexer._keywords, DelimitedSpans.openers, Statement.__str__, Statement._pprint_tree`. Why: They change results or exception kinds on ordinary input (outputs, str(), pickling), and the debuggers haven't fixed them in 5 rounds. A person must decide, or a code fix is needed. None approved. Rejected: Approve as harmless.
 - [long1] rule: A differential timeout (pytest exit -1, 'check run timed out') is a real failure, not a gate problem. Find the call that hangs or is far slower than the original (infinite loop or non-advancing cursor in the lexer/StatementSplitter/grouping loops, repeated re-lexing or re-copying of token lists per call, quadratic token_index/parent lookups, catastrophic backtracking in fancy-regex) by running the upstream tests and the differential per module with a per-test timeout. Fix it so the port has the original's algorithmic complexity and terminates on every input the original terminates on. Don't skip, shrink, or special-case inputs; don't work around the timeout.. Why: The differential reported no differences; it never ran because it timed out, so the cause is a performance or non-termination bug in the port. Nothing here needs a grant: the three frozen files are not implicated by the evidence. Rejected: Granting error.rs, tokens.rs or portwright_submodules.rs: rejected, no evidence they cause the hang. Approving a difference: none was reported.
+
+## Python modules approved for the bindings
+The integrity gate lets the PyO3 layer import these, because the original's public API is built on them. Work done inside them is Python, not Rust.
+- `re`
 
 ## Rulings by a person
 Agents had to follow these. Some accept differences that the list above doesn't show.
@@ -158,15 +168,15 @@ Median nanoseconds per call on one machine. Below 1.00x means the port is slower
 
 | Benchmark | Original | Port | Speedup |
 | --- | --- | --- | --- |
-| format_aligned | 1,181,465 | 610,567 | 1.94x |
-| format_function | 1,955,623 | 712,715 | 2.74x |
-| format_python | 9,878,249 | 3,042,113 | 3.25x |
-| format_reindent | 19,246,754 | 18,315,906 | 1.05x |
-| parse_multi | 30,778,242 | 4,041,050 | 7.62x |
-| parse_plpgsql | 1,154,369 | 129,683 | 8.90x |
-| parse_short | 388,184 | 77,549 | 5.01x |
-| split_many | 24,758,353 | 6,596,991 | 3.75x |
-| tokenize | 20,766,455 | 2,995,748 | 6.93x |
+| format_aligned | 885,794 | 763,383 | 1.16x |
+| format_function | 1,487,450 | 704,299 | 2.11x |
+| format_python | 8,340,638 | 2,761,254 | 3.02x |
+| format_reindent | 18,416,040 | 16,461,134 | 1.12x |
+| parse_multi | 28,588,098 | 2,748,250 | 10.40x |
+| parse_plpgsql | 1,079,407 | 122,857 | 8.79x |
+| parse_short | 358,079 | 48,576 | 7.37x |
+| split_many | 22,672,931 | 4,968,353 | 4.56x |
+| tokenize | 14,552,008 | 2,850,582 | 5.10x |
 
 ## Final design review (advisory, by a reviewer agent)
 *The test writer's checks for this review's findings were rejected, so the findings below were not checked or fixed.*

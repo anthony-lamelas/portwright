@@ -633,34 +633,26 @@ fn lexer_attr<'py>(lexer: &Bound<'py, PyAny>, name: &str) -> PyResult<Bound<'py,
     })
 }
 
-/// Build an exception like `re.error` for a pattern that failed to compile.
+/// The interpreter's own `re.error` (`re.PatternError` on 3.13) for a pattern that
+/// failed to compile, so `except re.error` catches it as it does the original's.
 fn regex_error(py: Python<'_>, pattern: &str, core_message: &str) -> PyErr {
-    let build = || -> PyResult<PyErr> {
-        let message = python_style_message(pattern, core_message);
-        let builtins = py.import("builtins")?;
-        let dict = PyDict::new(py);
-        dict.set_item("__module__", "re")?;
-        let class = builtins.getattr("type")?.call1((
-            "error",
-            PyTuple::new(py, [builtins.getattr("Exception")?])?,
-            dict,
-        ))?;
-        let err = class.call1((message.as_str(),))?;
-        if let Some((msg, rest)) = message.split_once(" at position ") {
+    let message = python_style_message(pattern, core_message);
+    let (text, pos) = match message.split_once(" at position ") {
+        Some((text, rest)) => {
             let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-            if let Ok(pos) = digits.parse::<usize>() {
-                let before: Vec<char> = pattern.chars().take(pos).collect();
-                let last_nl = before.iter().rposition(|c| *c == '\n');
-                let lineno = before.iter().filter(|c| **c == '\n').count() + 1;
-                let colno = last_nl.map_or(pos + 1, |i| pos - i);
-                err.setattr("msg", msg)?;
-                err.setattr("pattern", pattern)?;
-                err.setattr("pos", pos)?;
-                err.setattr("lineno", lineno)?;
-                err.setattr("colno", colno)?;
+            match digits.parse::<usize>() {
+                Ok(pos) => (text, Some(pos)),
+                Err(_) => (message.as_str(), None),
             }
         }
-        Ok(PyErr::from_value(err))
+        None => (message.as_str(), None),
+    };
+    let build = || -> PyResult<PyErr> {
+        let exc = py
+            .import("re")?
+            .getattr("error")?
+            .call1((text, pattern, pos))?;
+        Ok(PyErr::from_value(exc))
     };
     build().unwrap_or_else(|e| e)
 }

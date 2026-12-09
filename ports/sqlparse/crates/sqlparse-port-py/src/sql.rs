@@ -1324,59 +1324,24 @@ fn parent_of<'py>(py: Python<'py>, obj: &Bound<'py, PyAny>) -> PyResult<Option<B
     p.map(|p| h.at(py, p)).transpose()
 }
 
-/// A stand-in for `re.error` (the original's exception type for invalid patterns).
+/// The interpreter's own `re.error` (`re.PatternError` on 3.13) for an invalid
+/// pattern, so `except re.error` catches it as it does the original's.
+/// `msg` reads "<text> at position <n>"; `re.error(text, pattern, pos)` builds the
+/// rest of the message (and the line and column) the way CPython does.
 fn re_error(py: Python<'_>, msg: &str, pattern: &str) -> PyErr {
-    static CLASS: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
-    let make = || -> PyResult<Py<PyAny>> {
-        let ns = PyDict::new(py);
-        ns.set_item("__module__", "re")?;
-        let bases = PyTuple::new(py, [py.get_type::<pyo3::exceptions::PyException>()])?;
-        Ok(py
-            .import("builtins")?
-            .getattr("type")?
-            .call1(("error", bases, ns))?
-            .unbind())
-    };
-    let cls = match CLASS.get_or_try_init(py, make) {
-        Ok(c) => c.bind(py).clone(),
-        Err(e) => return e,
-    };
-    // `msg` reads "<text> at position <n>"; mirror `re.error.__init__`.
     let (text, pos) = match msg.rsplit_once(" at position ") {
-        Some((t, p)) => (t, p.parse::<usize>().ok()),
+        Some((t, p)) => match p.parse::<usize>() {
+            Ok(p) => (t, Some(p)),
+            Err(_) => (msg, None),
+        },
         None => (msg, None),
     };
     let build = || -> PyResult<PyErr> {
-        let chars: Vec<char> = pattern.chars().collect();
-        let mut full = text.to_string();
-        let mut lineno_colno = None;
-        if let Some(p) = pos {
-            full = format!("{text} at position {p}");
-            let head = &chars[..p.min(chars.len())];
-            let lineno = head.iter().filter(|&&c| c == '\n').count() + 1;
-            let colno = match head.iter().rposition(|&c| c == '\n') {
-                Some(i) => p - i,
-                None => p + 1,
-            };
-            if chars.contains(&'\n') {
-                full = format!("{full} (line {lineno}, column {colno})");
-            }
-            lineno_colno = Some((lineno, colno));
-        }
-        let exc = cls.call1((py_string(py, &full)?,))?;
-        exc.setattr("msg", py_string(py, text)?)?;
-        exc.setattr("pattern", py_string(py, pattern)?)?;
-        exc.setattr("pos", pos)?;
-        match lineno_colno {
-            Some((l, c)) => {
-                exc.setattr("lineno", l)?;
-                exc.setattr("colno", c)?;
-            }
-            None => {
-                exc.setattr("lineno", py.None())?;
-                exc.setattr("colno", py.None())?;
-            }
-        }
+        let exc = py.import("re")?.getattr("error")?.call1((
+            py_string(py, text)?,
+            py_string(py, pattern)?,
+            pos,
+        ))?;
         Ok(PyErr::from_value(exc))
     };
     build().unwrap_or_else(|e| e)
