@@ -1674,8 +1674,13 @@ class Porter:
         if before.exists():
             shutil.rmtree(before)
         shutil.copytree(self.paths.checks, before)
-        self.run_state.update(lambda d: d.update(checks_change_pending={"label": label, "gate_label": gate_label}))
+        self.run_state.update(lambda d: d.update(checks_change_pending={
+            "label": label, "gate_label": gate_label, "backup": str(before.relative_to(self.paths.build))}))
         self._agent("test_writer", label, prompt, mounts)
+        # The checks exactly as the session left them, so a resumed run can tell its change
+        # from anything done to the checks afterwards (#264).
+        after = hash_tree(self.paths.checks)
+        self.run_state.update(lambda d: d["checks_change_pending"].update(after=after))
         return self._settle_checks_change(label, gate_label)
 
     def _settle_checks_change(self, label: str, gate_label: str) -> GateResult:
@@ -1700,34 +1705,37 @@ class Porter:
         return self_check
 
     def _settle_interrupted_checks_change(self) -> None:
-        """Finish a change to the locked checks that a restart cut off between the test
+        """Settle a change to the locked checks that a restart cut off between the test
         writer's session and the lock (#264).
 
         Left alone, the resumed run met checks that differed from their lock, and every
-        debugger round failed integrity until the run stopped. The change is validated
-        exactly as the stage would have, never locked as found. A run from before this
-        fix has no pending record, so a stage's backup that matches the lock, while the
-        checks don't, marks the change instead."""
-        state = self.run_state.read()
-        locked = state.get("checks_hash")
-        if not locked or not self.paths.checks.is_dir():
-            return
-        pending = state.get("checks_change_pending")
+        debugger round failed integrity until the run stopped. The stage is finished, by
+        the same validation it would have run, only when the backup from before the
+        session still matches the lock and the checks are exactly as the session left
+        them (the hash recorded when it ended). Otherwise, including a restart during the
+        session itself, the checks from before the stage are put back. Nothing is ever
+        locked as found."""
+        pending = self.run_state.read().get("checks_change_pending")
         if pending is None:
-            if hash_tree(self.paths.checks) == locked:
-                return
-            backups = self.paths.build / "checks-before"
-            found = [path.name for path in sorted(backups.iterdir())
-                     if path.is_dir() and hash_tree(path) == locked] if backups.is_dir() else []
-            if len(found) != 1:
-                return
-            pending = {"label": found[0], "gate_label": "self_comparison" if found[0] == "strengthen"
-                       else f"self_comparison_after_{found[0].removesuffix('-checks')}"}
-        if not (self.paths.build / "checks-before" / pending["label"]).is_dir():
+            return
+        label, gate_label = pending["label"], pending["gate_label"]
+        before = self.paths.build / "checks-before" / label
+        locked = self.run_state.read().get("checks_hash")
+        if not before.is_dir():
+            self._log(f"  {label}: a restart cut off a checks change whose backup is gone; leaving the checks as they are")
             self.run_state.update(lambda d: d.pop("checks_change_pending", None))
             return
-        self._log(f"  {pending['label']}: a restart cut off the checks change before it was locked; validating it now")
-        self._settle_checks_change(pending["label"], pending["gate_label"])
+        if hash_tree(before) == locked and pending.get("after") is not None and hash_tree(self.paths.checks) == pending["after"]:
+            self._log(f"  {label}: a restart cut off the checks change before it was locked; validating it now")
+            self._settle_checks_change(label, gate_label)
+            return
+        reason = ("the session itself was cut off" if pending.get("after") is None
+                  else "the checks changed after the session" if hash_tree(before) == locked
+                  else "the backup no longer matches the lock")
+        shutil.rmtree(self.paths.checks)
+        shutil.copytree(before, self.paths.checks)
+        self._log(f"  {label}: a restart cut off the checks change and {reason}; put back the checks from before the stage")
+        self.run_state.update(lambda d: d.pop("checks_change_pending", None))
 
     def _checks_lost(self, before: Path) -> list[str]:
         """Check files, and saved regression inputs, that a test-writer stage removed."""
