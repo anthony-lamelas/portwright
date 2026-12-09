@@ -264,3 +264,61 @@ def test_hardening_interrupted_after_its_cycles_skips_them(tmp_path, monkeypatch
     porter._review = lambda label: ran.append("review")
     porter._phase_harden()
     assert ran == ["review"]
+
+
+# ------------------------------------------- a checks change cut off by a restart (#264)
+
+
+def interrupted_change(tmp_path, content, pending=True):
+    """A strengthen stage whose session finished, and then the container restarted."""
+    porter = make_porter(tmp_path)
+    porter._lock_checks()
+    locked = porter.run_state.read()["checks_hash"]
+
+    def agent(role, label, prompt, mounts, apis=None):
+        (porter.paths.checks / "test_more.py").write_text(content)
+        raise Restart()
+    porter._agent = agent
+    with pytest.raises(Restart):
+        porter._change_locked_checks("strengthen", "self_comparison", "Stage: strengthen.", {})
+    if not pending:  # a run from before #264 kept no record
+        porter.run_state.update(lambda d: d.pop("checks_change_pending"))
+    assert porter.run_state.read()["checks_hash"] == locked
+    return porter
+
+
+@pytest.mark.parametrize("pending", [True, False])
+def test_a_good_change_cut_off_by_a_restart_is_validated_and_locked(tmp_path, self_comparison, pending):
+    porter = interrupted_change(tmp_path, "def test_more():\n    pass\n", pending)
+    porter._settle_interrupted_checks_change()
+    state = porter.run_state.read()
+    assert "test_more.py" in state["checks_hash"]
+    assert state["gates"]["self_comparison"]["passed"]
+    assert "checks_change_pending" not in state
+
+
+@pytest.mark.parametrize("pending", [True, False])
+def test_a_bad_change_cut_off_by_a_restart_is_discarded(tmp_path, self_comparison, pending):
+    porter = interrupted_change(tmp_path, "BROKEN = 1\n", pending)
+    porter._settle_interrupted_checks_change()
+    state = porter.run_state.read()
+    assert not (porter.paths.checks / "test_more.py").exists()
+    assert "test_more.py" not in state["checks_hash"]
+    assert not state["gates"]["self_comparison"]["passed"]
+
+
+def test_checks_that_match_their_lock_are_left_alone(tmp_path, self_comparison):
+    porter = make_porter(tmp_path)
+    porter._lock_checks()
+    porter.run_state.update(lambda d: d["gates"].clear())
+    porter._settle_interrupted_checks_change()
+    assert porter.run_state.read()["gates"] == {}
+
+
+def test_checks_changed_with_no_stage_behind_them_arent_locked(tmp_path, self_comparison):
+    porter = make_porter(tmp_path)
+    porter._lock_checks()
+    locked = porter.run_state.read()["checks_hash"]
+    (porter.paths.checks / "test_sneaky.py").write_text("def test_sneaky():\n    pass\n")
+    porter._settle_interrupted_checks_change()
+    assert porter.run_state.read()["checks_hash"] == locked

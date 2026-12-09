@@ -167,6 +167,7 @@ class Porter:
     def run(self) -> dict:
         """Run every unfinished phase. Safe to call again after any interruption."""
         self._adopt_package_root()
+        self._settle_interrupted_checks_change()
         for phase in PHASES:
             state = self.run_state.read()
             if phase in state["phases_done"]:
@@ -1673,7 +1674,15 @@ class Porter:
         if before.exists():
             shutil.rmtree(before)
         shutil.copytree(self.paths.checks, before)
+        self.run_state.update(lambda d: d.update(checks_change_pending={"label": label, "gate_label": gate_label}))
         self._agent("test_writer", label, prompt, mounts)
+        return self._settle_checks_change(label, gate_label)
+
+    def _settle_checks_change(self, label: str, gate_label: str) -> GateResult:
+        """Keep a test writer's change to the locked checks, and lock it, only if nothing
+        earlier was dropped and the checks still agree with the original; otherwise put
+        the checks back as they were before the stage."""
+        before = self.paths.build / "checks-before" / label
         lost = self._checks_lost(before)
         self_check = self_comparison_gate(
             self.paths.checks, self.reference, api=self.api, seed=self.config.seed, max_examples=self.config.examples,
@@ -1687,7 +1696,38 @@ class Porter:
         add_regressions(self.paths.checks, {})  # restores the harness-owned regression runner
         self._record(self_check, gate_label)
         self._lock_checks()
+        self.run_state.update(lambda d: d.pop("checks_change_pending", None))
         return self_check
+
+    def _settle_interrupted_checks_change(self) -> None:
+        """Finish a change to the locked checks that a restart cut off between the test
+        writer's session and the lock (#264).
+
+        Left alone, the resumed run met checks that differed from their lock, and every
+        debugger round failed integrity until the run stopped. The change is validated
+        exactly as the stage would have, never locked as found. A run from before this
+        fix has no pending record, so a stage's backup that matches the lock, while the
+        checks don't, marks the change instead."""
+        state = self.run_state.read()
+        locked = state.get("checks_hash")
+        if not locked or not self.paths.checks.is_dir():
+            return
+        pending = state.get("checks_change_pending")
+        if pending is None:
+            if hash_tree(self.paths.checks) == locked:
+                return
+            backups = self.paths.build / "checks-before"
+            found = [path.name for path in sorted(backups.iterdir())
+                     if path.is_dir() and hash_tree(path) == locked] if backups.is_dir() else []
+            if len(found) != 1:
+                return
+            pending = {"label": found[0], "gate_label": "self_comparison" if found[0] == "strengthen"
+                       else f"self_comparison_after_{found[0].removesuffix('-checks')}"}
+        if not (self.paths.build / "checks-before" / pending["label"]).is_dir():
+            self.run_state.update(lambda d: d.pop("checks_change_pending", None))
+            return
+        self._log(f"  {pending['label']}: a restart cut off the checks change before it was locked; validating it now")
+        self._settle_checks_change(pending["label"], pending["gate_label"])
 
     def _checks_lost(self, before: Path) -> list[str]:
         """Check files, and saved regression inputs, that a test-writer stage removed."""
