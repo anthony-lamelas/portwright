@@ -632,3 +632,15 @@ the patch are removed, because the last attempt merged.
 - fix-long1-4 and -5 were rejected because they broke `rrule.count` (18–19 raised→returned, plus one count 3→7). No regression reached main.
 - Session 99 (arbiter) held "any of the 24 signatures still failing" for a person at the end, and the task restarted its attempts (session 100 = fix-long1-1 again). Held items: 6.
 - I'm not deciding this group. It mixes the tar-chain RecursionError cases (arguably a host artifact) with `_tzdata_impl._load_tzdata('UTC')` returning on the original but raising on the port, and 'Europe/UTC' giving TZFileNotFound vs AttributeError. The 'UTC' result is different on ordinary input, which is crucial, so it waits for the user.
+
+## Dec 9, 16:28: harden stopped on long1; harness bug #282; relaunched with `--redo harden`
+
+- long1's second set of 5 debugger rounds failed and the run stopped at 16:28 (exit 2, report "not conforming"). Its gates at the stop:
+  - **rust_mutation: 24/35 caught (69%, minimum 60%), so the target is met.**
+  - rust_coverage: 81.5% of lines.
+  - canaries: 150/150.
+  - self_comparison, holdout (5061/5061), upstream (4352/4352), fuzz and differential_py3.13: all pass.
+  - main_differential: still 27 kinds.
+  - cleanup and performance: didn't run again (their "agent changed nothing" results are from the earlier pass).
+- Bug #282: `for_agent` kept only the text's tail, and long1's examples are huge tar-building expressions. Every long1 debugger saw only part of one tar example, never the `_load_tzdata('UTC')` / 'Europe/UTC' differences, so those were never worked on. The stop reason was likewise unreadable. Fixed: examples are clipped, and stop reasons use a gate/signature summary.
+- Relaunched with the recorded command plus `--redo harden`, the coordinator's instruction, so debuggers see the full failure list and cleanup and performance can rerun. The long1 hold (crucial 'UTC' case) stays for the user if it persists.

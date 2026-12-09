@@ -208,8 +208,8 @@ def test_a_rejected_fix_reaches_the_next_debugger(workspaces, tmp_path):
 
     gate_results = iter([(False, "needs a second fix"), (True, "")])
     verdicts = iter([
-        SimpleNamespace(passed=False, for_agent=lambda: "main fails"),
-        SimpleNamespace(passed=False, for_agent=lambda: "main fails"),
+        SimpleNamespace(passed=False, for_agent=lambda: "main fails", summary=lambda: "main fails"),
+        SimpleNamespace(passed=False, for_agent=lambda: "main fails", summary=lambda: "main fails"),
         SimpleNamespace(passed=True),
     ])
     stub = SimpleNamespace(
@@ -263,7 +263,7 @@ def test_a_fix_loop_stops_once_two_rounds_ask_a_person(workspaces, tmp_path):
 
     stub = fix_loop_stub(workspaces, tmp_path, agent)
     with pytest.raises(RunStopped, match="needs a person's decision, requested in 2 rounds"):
-        Porter._fix_until(stub, "final_parity", lambda: SimpleNamespace(passed=False, for_agent=lambda: "fails"), "Fix it.")
+        Porter._fix_until(stub, "final_parity", lambda: SimpleNamespace(passed=False, for_agent=lambda: "fails", summary=lambda: "fails"), "Fix it.")
     assert sessions == ["fix-final_parity-1", "fix-final_parity-2"]
 
 
@@ -282,7 +282,7 @@ def test_the_arbiter_answers_requests_so_the_fix_loop_goes_on(workspaces, tmp_pa
     stub._arbitrate_requests = lambda situation, requests, failure, signatures=(): answered.append(requests) or True
     stub._fix_until = lambda *args, **kwargs: Porter._fix_until(stub, *args, **kwargs)
     with pytest.raises(Exception, match="still failing after 3 rounds"):
-        Porter._fix_until(stub, "final_parity", lambda: SimpleNamespace(passed=False, for_agent=lambda: "fails"), "Fix it.")
+        Porter._fix_until(stub, "final_parity", lambda: SimpleNamespace(passed=False, for_agent=lambda: "fails", summary=lambda: "fails"), "Fix it.")
     assert len(sessions) == 3, "answered requests don't stop the loop"
     assert len(answered) == 1 and "aho-corasick" in answered[0][0]
 
@@ -302,7 +302,7 @@ def test_a_resumed_fix_loop_continues_from_its_last_rejected_attempt(workspaces,
 
     prompts = []
     stub = fix_loop_stub(workspaces, tmp_path, agent, rounds=2)
-    never = lambda: SimpleNamespace(passed=False, for_agent=lambda: "fails")  # noqa: E731
+    never = lambda: SimpleNamespace(passed=False, for_agent=lambda: "fails", summary=lambda: "fails")  # noqa: E731
     with pytest.raises(RunStopped):
         Porter._fix_until(stub, "final_parity", never, "Fix it.")
     saved = stub.run_state.read()["fix_carry"]["final_parity"]
@@ -329,7 +329,7 @@ def test_requests_from_before_a_resume_dont_stop_the_loop_again(workspaces, tmp_
 
     stub = fix_loop_stub(workspaces, tmp_path, agent, rounds=3)
     with pytest.raises(RunStopped, match="still failing after 3 rounds"):
-        Porter._fix_until(stub, "final_parity", lambda: SimpleNamespace(passed=False, for_agent=lambda: "fails"), "Fix it.")
+        Porter._fix_until(stub, "final_parity", lambda: SimpleNamespace(passed=False, for_agent=lambda: "fails", summary=lambda: "fails"), "Fix it.")
     assert len(sessions) == 3
 
 def test_non_conflicting_parallel_work_both_merge_after_rebasing(workspaces):
@@ -424,3 +424,23 @@ def test_commit_before_scaffold_never_reaches_an_enclosing_repository(tmp_path):
     staged = subprocess.run(["git", "-C", str(outer), "status", "--porcelain"], capture_output=True, text=True).stdout
     assert "A " not in staged
     assert subprocess.run(["git", "-C", str(outer), "rev-parse", "HEAD"], capture_output=True).returncode != 0
+
+
+def test_a_huge_example_doesnt_push_the_failure_out_of_the_text():
+    """#282: dateutil's long1 examples were whole tar-building expressions. for_agent kept
+    the text's tail, so debuggers never saw `[FAIL] differential`, and the run's stop reason
+    was 1500 characters of `'K', 'g', ...`."""
+    from portwright.evaluation import Verification
+    from portwright.gates import GateResult
+
+    divergences = {f"zoneinfo.ZoneInfoFile #{n} outcome.type": {"count": 2, "example": "f(" + "'K', 'g', " * 5000 + ")"} for n in range(3)}
+    verdict = Verification(False, [
+        GateResult("integrity", True, "no integrity problems"),
+        GateResult("differential", False, "3 kinds of difference", {"divergences": divergences}),
+    ])
+    text = verdict.for_agent()
+    assert "[FAIL] differential: 3 kinds of difference" in text
+    assert text.count("more characters]") == 3
+    summary = verdict.summary()
+    assert summary.splitlines()[0] == "[FAIL] differential: 3 kinds of difference"
+    assert "'K'" not in summary and "2x zoneinfo.ZoneInfoFile #0 outcome.type" in summary

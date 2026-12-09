@@ -1327,7 +1327,7 @@ class Porter:
                     return verdict
                 return self._fix_until(name, check, intro, extended=True)
         if not verdict.passed:
-            raise RunStopped(f"{name} still failing after {self.config.fix_rounds} rounds: {verdict.for_agent()[:1500]}")
+            raise RunStopped(f"{name} still failing after {self.config.fix_rounds} rounds:\n{verdict.summary()[:1500]}")
         return verdict
 
     def _save_carry(self, name: str, revision: str | None, rejection: str) -> None:

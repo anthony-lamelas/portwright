@@ -18,6 +18,13 @@ from portwright.toolchain import build_python_package
 
 MAX_EXAMPLES_SHOWN = 8
 AGENT_TEXT_LIMIT = 8000
+# One example may be a whole check expression (dateutil's tar builders run to tens of
+# thousands of characters); uncut, it pushed the gate summaries out of the text (#282).
+EXAMPLE_LIMIT = 1200
+
+
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit] + f"... [{len(text) - limit} more characters]"
 
 
 @dataclass
@@ -66,13 +73,28 @@ class Verification:
             for test in gate.details.get("failed", [])[:30]:
                 lines.append(f"  - {test}")
             for signature, entry in list(gate.details.get("divergences", {}).items())[:MAX_EXAMPLES_SHOWN]:
-                lines.append(f"  - {entry['count']}x {signature}\n    {entry.get('example', '')}")
+                lines.append(f"  - {entry['count']}x {_clip(signature, 300)}\n    {_clip(entry.get('example', ''), EXAMPLE_LIMIT)}")
             hidden = len(gate.details.get("divergences", {})) - MAX_EXAMPLES_SHOWN
             if hidden > 0:
                 lines.append(f"  ...and {hidden} more kinds of difference")
             for failure in gate.details.get("other_failures", [])[:3]:
                 lines.append(f"  - {failure['test']}: {failure['text'][-800:]}")
         return "\n".join(lines)[-AGENT_TEXT_LIMIT:]
+
+    def summary(self) -> str:
+        """Failed gates and their kinds of difference, one short line each: for a stop
+        reason a person reads, without the examples (#282)."""
+        lines = []
+        for gate in self.gates:
+            if gate.passed:
+                continue
+            lines.append(f"[FAIL] {gate.name}: {_clip(gate.summary, 300)}")
+            divergences = gate.details.get("divergences", {})
+            for signature, entry in list(divergences.items())[:MAX_EXAMPLES_SHOWN]:
+                lines.append(f"  - {entry['count']}x {_clip(signature, 150)}")
+            if len(divergences) > MAX_EXAMPLES_SHOWN:
+                lines.append(f"  ...and {len(divergences) - MAX_EXAMPLES_SHOWN} more kinds of difference")
+        return "\n".join(lines)
 
 
 def signature_api(signature: str) -> str:
