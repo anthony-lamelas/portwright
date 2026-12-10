@@ -178,3 +178,4 @@ On @parent's request, relaying the user, everything is stopped until further not
   2. Export `PORTWRIGHT_GATE_MEMORY=3g` (with `KEEP=PORTWRIGHT_GATE_MEMORY`) and unset `ANTHROPIC_API_KEY`.
   3. Run `runs-notes/launch.sh NAME` for each of parse, pc_datetime, pc_format, pc_unicode, pytimeparse and pc_re. Don't pass `--redo`, so harden resumes from its saved steps.
   4. Remove `supervise.stop` and start the supervisor with all six `fix:` names.
+- **Resumed (2026-12-10 00:42 UTC):** after the user said "continue" in this session, I resumed all six runs and the supervisor with the steps above, after a ninth restart at 00:42:21. #263 worked as intended: parse, pc_format and pc_unicode logged "holdout: kept from before the restart", and pc_datetime and pytimeparse logged "fuzz: kept from before the restart". pc_re re-entered harden cycle 1.
