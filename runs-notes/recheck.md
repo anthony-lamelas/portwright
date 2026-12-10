@@ -157,3 +157,24 @@ The 3.13 wording belongs to pc_re, which isodate vendors: pc_re's fix comes firs
   - `after` is `hash_tree(checks)`, taken at the time of writing;
   - the previous `run.json` is saved in the session scratchpad.
   The first resume, at 22:50, failed before it did anything: the container had restarted at 22:49:51, so Docker was down. I restarted Docker and resumed with `runs-notes/launch.sh pc_re --redo harden`. At startup the harness found the pending record, re-ran its own validation (`PASS self_comparison: no differences across 80682 calls to 43 APIs`) and locked the checks. Harden then restarted at cycle 1. `checks_hash` was never edited by hand, and no relock command was run. The supervisor now watches `fix:pc_re` as well; its relaunches use `control/launch.json`, which has no `--redo`.
+
+## Paused (2026-12-10 00:08 UTC)
+
+On @parent's request, relaying the user, everything is stopped until further notice.
+
+- The container restarted for the eighth time at 00:07:02, which killed all six fix runs and the supervisor. I then put `supervise.stop` in place and ran `portwright.cli pause` on each run. All six now show `run: paused`. Docker is down, so no gate containers or agent sessions are left. The 00:16 check-in is cancelled, and no watcher is running.
+- **Where each run is.** All six are in harden cycle 1. #263 keeps the steps already done:
+  | Run | Harden steps done |
+  |---|---|
+  | parse | long, holdout |
+  | pc_format | long, holdout |
+  | pc_unicode | long, holdout |
+  | pc_datetime | long, holdout, fuzz |
+  | pytimeparse | long, holdout, fuzz |
+  | pc_re | none; it was just re-entered after its #264 checks change was validated and locked at 22:53 |
+- **Not started:** isodate. It waits for pc_re's fix and a refresh of the copy of pc_re it vendors (pytimeparse's copy needs the same refresh).
+- **To resume:**
+  1. Run `portwright-start-docker` and confirm with `docker info`; it can report failure while dockerd is still starting.
+  2. Export `PORTWRIGHT_GATE_MEMORY=3g` (with `KEEP=PORTWRIGHT_GATE_MEMORY`) and unset `ANTHROPIC_API_KEY`.
+  3. Run `runs-notes/launch.sh NAME` for each of parse, pc_datetime, pc_format, pc_unicode, pytimeparse and pc_re. Don't pass `--redo`, so harden resumes from its saved steps.
+  4. Remove `supervise.stop` and start the supervisor with all six `fix:` names.
