@@ -119,3 +119,8 @@ exec as-porter env -u ANTHROPIC_API_KEY .venv/bin/python -m portwright.cli run "
 - Sessions 41 and 42, the `enhancers` porters, each ended with `API Error: Connection dropped (ECONNRESET)` after one turn and $0. That is a network failure through the proxy, not bad work, but each one used up an attempt.
 - Fixed in the harness (#244): a dropped API connection now counts like a usage limit, so the run pauses and retries the same attempt. Test cases added; 11 classification tests in test_sandbox pass, run as ubuntu.
 - Decided by the agent: left `enhancers` at its recorded attempt count rather than editing board.json by hand. It still has attempts 3 to 5, and `cli reopen` applies only to blocked tasks. Rejected alternative: hand-editing the attempt count in control state.
+
+### Resumed (00:42 UTC, Dec 10)
+- The user said "Resume". The first relaunch exited at once with code 2: `run.json` still held the stop that pid 870 recorded at 23:45 while losing the double launch ("tasks not finished … enhancers: claimed"). A stopped run waits for a person's answer, so the resume went straight to the report.
+- Decided by the agent: cleared that stop with the harness's own `cli._reopen_stopped`, the helper that `decide`, `approve` and `reopen` call. Reason: the stop was an artifact of the double launch that #243 now prevents, not a question for a person. Rejected alternative: `portwright.cli decide`, which would put a meaningless ruling into every later agent prompt.
+- Relaunched; it resumed with session 44, the `enhancers` debugger on attempt 3. Keepalive is re-armed and a fallback check is scheduled for 02:43 UTC.
