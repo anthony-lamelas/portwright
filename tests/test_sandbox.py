@@ -129,6 +129,12 @@ def test_secrets_stay_out_of_the_docker_command_line(tmp_path):
         ({"type": "result", "is_error": True, "api_error_status": 429, "result": "x"}, "limit"),
         ({"type": "result", "is_error": True, "subtype": "error_max_turns", "result": ""}, "error"),
         ({"type": "result", "is_error": True, "result": "something else"}, "error"),
+        # A dropped API connection retries the attempt instead of spending it (#244).
+        ({"type": "result", "is_error": True, "result": "API Error: Connection dropped (ECONNRESET). "
+          "Check the proxy set in HTTPS_PROXY, then try again."}, "limit"),
+        ({"type": "result", "is_error": True, "result": "API Error: request failed: ETIMEDOUT"}, "limit"),
+        # Work that merely mentions a network error isn't a failed connection.
+        ({"type": "result", "is_error": True, "result": "tests failed: ECONNRESET in fixture"}, "error"),
     ],
 )
 def test_results_are_classified(result, status):

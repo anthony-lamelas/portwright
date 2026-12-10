@@ -113,3 +113,9 @@ exec as-porter env -u ANTHROPIC_API_KEY .venv/bin/python -m portwright.cli run "
 - Cost: 43 sessions, about $23.91 API-equivalent.
 - The fallback check-in is disabled. No keepalive, monitor, gate container or agent session is running.
 - To resume: `portwright-start-docker`, then `nohup setsid bash -c "bash runs/pyparsing-run.sh; echo EXIT \$?" >> runs-logs/pyparsing-run.log 2>&1 < /dev/null & disown` (starting a run clears the pause), then re-arm keepalive. If this container is gone, first restore the run directory with `tar -xzf runs-notes/snapshots/pyparsing-run-2026-12-10T0007Z.tar.gz -C runs` (checks, control, state and the port, without build output) and `chown -R ubuntu:ubuntu runs/pyparsing`.
+
+### Resumed at the user's request; harness fix #244 (00:45 UTC, Dec 10)
+- @parent relayed at 00:36 that the user said to continue.
+- Sessions 41 and 42, the `enhancers` porters, each ended with `API Error: Connection dropped (ECONNRESET)` after one turn and $0. That is a network failure through the proxy, not bad work, but each one used up an attempt.
+- Fixed in the harness (#244): a dropped API connection now counts like a usage limit, so the run pauses and retries the same attempt. Test cases added; 11 classification tests in test_sandbox pass, run as ubuntu.
+- Decided by the agent: left `enhancers` at its recorded attempt count rather than editing board.json by hand. It still has attempts 3 to 5, and `cli reopen` applies only to blocked tasks. Rejected alternative: hand-editing the attempt count in control state.

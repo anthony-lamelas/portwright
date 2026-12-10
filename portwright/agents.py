@@ -22,6 +22,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PROMPTS = REPO_ROOT / "prompts"
 SKILLS = REPO_ROOT / "skills"
 _LIMIT_TEXT = re.compile(r"usage limit|limit reached|hit your .*limit|rate.?limit|too many requests|overloaded|out of extra usage", re.I)
+# The API connection itself failed, through the proxy (#244). pyparsing's enhancers task
+# lost two of its five attempts to "API Error: Connection dropped (ECONNRESET)" with no
+# work done. Like a usage limit, it pauses the run and retries the same attempt.
+_NETWORK_TEXT = re.compile(r"^API Error: (Connection (dropped|error|refused|reset)|.*\b(ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE)\b|socket hang up)", re.I)
 _AUTH_TEXT = re.compile(r"not logged in|invalid api key|authentication_error|failed to authenticate|oauth token .*(expired|revoked)|please run /login", re.I)
 
 
@@ -89,6 +93,8 @@ def parse_result(stdout: str, returncode: int) -> AgentResult:
     if data.get("is_error") or returncode != 0:
         if data.get("api_error_status") == 429 or _LIMIT_TEXT.search(text):
             return AgentResult("limit", text, usage)
+        if _NETWORK_TEXT.search(text.strip()):
+            return AgentResult("limit", "the API connection failed: " + text, usage)
         if data.get("subtype") == "error_max_turns":
             return AgentResult("error", "the session ran out of turns", usage)
         return AgentResult("error", text or str(data.get("subtype")), usage)
