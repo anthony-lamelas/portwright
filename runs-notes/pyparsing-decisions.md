@@ -106,3 +106,10 @@ exec as-porter env -u ANTHROPIC_API_KEY .venv/bin/python -m portwright.cli run "
 - Fixed in the harness (#243): `run` takes a lock on `control/run.lock` and refuses with exit 7, touching nothing, if another run holds it. Test added; 12 tests pass in test_keepalive, run as ubuntu.
 - Decided by the agent: pointed `control/run.pid` back at the live pid 823 and removed the stale `run_exit.json` written by the exited pid 870. These are control files, not checks. Rejected alternative: pausing and relaunching, which would have thrown away session 41's work in progress.
 - Lesson for supervision: after a restart, re-arm keepalive and let it relaunch, rather than relaunching by hand as well.
+
+### Paused at the user's request (00:07 UTC, Dec 10)
+- @parent relayed that the user wants everything stopped for now. Another container restart had already killed the run, Docker and keepalive. Ran `portwright.cli pause --run-dir runs/pyparsing`, which printed "marked paused; the run wasn't running (died)". Keepalive will not relaunch it.
+- State at the pause: port phase. Merged so far: errors_util, unicode_sets, results, parser_element, tokens and expressions. `enhancers` is claimed at attempt 2 of 5, rejected by its gate with 7 kinds of difference; the first is `ParseBaseException.explain_exception`, not yet examined. Sessions 41 and 42 ended with "error" at $0, cause not yet examined. A debugger session (43) had just started when the container restarted. `helpers` and `common_testing` are pending.
+- Cost: 43 sessions, about $23.91 API-equivalent.
+- The fallback check-in is disabled. No keepalive, monitor, gate container or agent session is running.
+- To resume: `portwright-start-docker`, then `nohup setsid bash -c "bash runs/pyparsing-run.sh; echo EXIT \$?" >> runs-logs/pyparsing-run.log 2>&1 < /dev/null & disown` (starting a run clears the pause), then re-arm keepalive. If this container is gone, first restore the run directory with `tar -xzf runs-notes/snapshots/pyparsing-run-2026-12-10T0007Z.tar.gz -C runs` (checks, control, state and the port, without build output) and `chown -R ubuntu:ubuntu runs/pyparsing`.
