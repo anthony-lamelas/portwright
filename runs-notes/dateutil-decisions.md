@@ -650,3 +650,11 @@ the patch are removed, because the last attempt merged.
 - fix-long1-1 through fix-long1-5 cleared main's 27 differences but were rejected for the same `rrule.count` regression (18x raised→returned, 1x 3→7). Debuggers 107/108 and the "tried" notes traced it to the harness: the original times out on `__iter__` for never-matching rules (scans to year 9999), its worker restarts, and the next `count` on the same rule hits a stale handle.
 - Sessions 109 and 110 ended at the account's 5-hour usage limit (reset 21:30 UTC); the harness waited and continued at 21:37 (session 111).
 - Fixed as #283 in `compare/session.py`; gates pick it up on their next run, so no relaunch was needed. The long1 hold (tar chains + `_load_tzdata('UTC')`) is unchanged and still for the user.
+
+## 00:07 UTC Dec 10: paused at the user's request (via @parent)
+
+- After #283, long1's fix merged: main_differential passed (no differences across 440,660 calls; 8 not compared after original timeouts), upstream 4352/4352, holdout 5061/5061, fuzz clean, rust_mutation 27/39 = 69%.
+- The container restarted at ~00:00 and killed the run (session 112, test_writer strengthen); docker was restarted and keepalive relaunched it (session 113).
+- Paused with `portwright.cli pause` at 00:07. Keepalive stopped, the 00:12 fallback check deleted; no gate containers or agent sessions left.
+- Still in harden; cleanup, performance, final_review and report have yet to run. 6 items held for the user.
+- Resume (docs/supervising-runs.md "Pause and resume"): `portwright-start-docker`, then start the run with the recorded command in runs/dateutil/control/launch.json (no `--redo`, so the merged harden work is kept), launched as before via `as-porter nohup setsid ... &`, then restart keepalive.
