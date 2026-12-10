@@ -194,3 +194,17 @@ Rejected alternatives:
 - Holding ext_extra as a crucial item: this isn't pickle, LegacyTestMeta or build_extension behavior. It's a comparison artifact.
 
 - 23:00 UTC: the harness suite passed with #141. Two container restarts cut the full run short, at 289 and then 283 tests, both with no failures. I ran the remaining 279 tests separately: 275 passed, 4 xfailed. Ran `as-porter .venv/bin/python -m portwright.cli retry --run-dir runs/markdown --task ext_extra --reason "Harness bug #141: …"` and relaunched without `--redo`.
+
+## §21 Paused at the user's request (00:07–00:12 UTC Dec 10)
+
+@parent relayed that the user wants everything stopped for now. I ran `as-porter .venv/bin/python -m portwright.cli pause --run-dir runs/markdown`. Debugger session 75 (ext_extra-a3) was cut off by the pause and ended "error". The run process stayed blocked in a gate. A second SIGTERM made it exit through its own cleanup, so no SIGKILL was needed. No harness processes or containers are left. Keepalive has exited, and the 01:45 check-in is disabled. No harness test suite was running: the #141 suite had already passed.
+
+State at the pause:
+- Phase: port.
+- 12 of 13 tasks merged. ext_extra is claimed at attempt 2 of 5, with attempt 3 interrupted.
+- 75 sessions, about $41.69.
+- ext_extra's last gate failure (23:55) was the real abbr and legacy_attrs differences that remained after #141. These are not crucial items.
+
+To resume: `nohup setsid as-porter /home/user/run-markdown.sh >> runs/markdown.out 2>&1 < /dev/null &`, then re-arm keepalive.
+
+Unresolved: harness issues #139–#141 on this branch may collide with numbers other sessions use. main currently runs to #307.
