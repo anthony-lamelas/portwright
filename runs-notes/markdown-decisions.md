@@ -208,3 +208,5 @@ State at the pause:
 To resume: `nohup setsid as-porter /home/user/run-markdown.sh >> runs/markdown.out 2>&1 < /dev/null &`, then re-arm keepalive.
 
 Unresolved: harness issues #139–#141 on this branch may collide with numbers other sessions use. main currently runs to #307.
+
+- 00:40 UTC Dec 10: resumed at the user's direct request with `nohup setsid as-porter /home/user/run-markdown.sh …`, then keepalive. @parent will renumber #139–#141 at the merge into main.
