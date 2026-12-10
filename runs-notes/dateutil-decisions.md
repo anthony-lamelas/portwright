@@ -664,3 +664,9 @@ the patch are removed, because the last attempt merged.
 - The user asked directly to resume. Restarted at 00:42; main_integrity failed with "checks changed: test_strengthen3.py" (it had also failed at 00:02 after the container restart), so I paused at once per the rule for checks/lock disagreement.
 - Cause (#284): session 112 (test_writer strengthen) was writing test_strengthen3.py when the container restarted, before the harness vetted and locked it. build/checks-before/strengthen matched the lock exactly.
 - Fix: on start the run restores the checks-before copy that matches the lock (no re-lock, no hand edit; the checks end up byte-identical to the locked ones). The strengthen stage will run again on the next harden cycle.
+
+## 02:45 UTC Dec 10: paused again at the user's request (via @parent)
+
+- State at pause: harden cycle 1 after #284. Gates passed at 02:16–02:28: main_differential (no differences, 440,660 calls; 8 not compared), upstream 4352/4352, holdout 5061/5061, fuzz clean, license, build. rust_mutation was running and did not finish; it reruns on resume.
+- The first pause signal didn't stop the run during rust_mutation (#285, open); a second SIGTERM did. Keepalive stopped, the 02:46 fallback check deleted, no containers or agent sessions left.
+- 115 sessions, ~$58.45 API-equivalent; 6 items held for the user. Resume only when the user says so directly, with the steps in the 00:07 entry.
