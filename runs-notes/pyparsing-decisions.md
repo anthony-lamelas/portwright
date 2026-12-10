@@ -124,3 +124,13 @@ exec as-porter env -u ANTHROPIC_API_KEY .venv/bin/python -m portwright.cli run "
 - The user said "Resume". The first relaunch exited at once with code 2: `run.json` still held the stop that pid 870 recorded at 23:45 while losing the double launch ("tasks not finished … enhancers: claimed"). A stopped run waits for a person's answer, so the resume went straight to the report.
 - Decided by the agent: cleared that stop with the harness's own `cli._reopen_stopped`, the helper that `decide`, `approve` and `reopen` call. Reason: the stop was an artifact of the double launch that #243 now prevents, not a question for a person. Rejected alternative: `portwright.cli decide`, which would put a meaningless ruling into every later agent prompt.
 - Relaunched; it resumed with session 44, the `enhancers` debugger on attempt 3. Keepalive is re-armed and a fallback check is scheduled for 02:43 UTC.
+
+### Paused again at the user's request (02:41 UTC, Dec 10)
+- @parent relayed that the user wants everything stopped again. Ran `portwright.cli pause` ("marked paused and sent SIGTERM to pid 1092"), stopped keepalive, and disabled the 02:43 check-in. The run finished the gate it was already in (#240 behavior) and exited 143 at 02:47. No harness process, container or agent session is left.
+- From 00:42 to 02:38 the run spent most of its time waiting out the 5-hour usage limit (sessions 46 to 51); no attempts were lost to it.
+- State at the pause:
+  - Port phase; 52 sessions, about $24.64 API-equivalent.
+  - Merged: errors_util, unicode_sets, results, parser_element, tokens, expressions.
+  - `enhancers` is claimed with 4 attempts recorded. The 5th, session 52, was rejected by its gate at 02:47 just as the stop came. The debugger (enhancers-a5) says the only difference left is the pyo3 type name in C-level TypeError text (`builtins.Literal`), filed as `differences/pyo3_tp_name.json`. The gate, though, still listed 10 kinds, including `Word(Korean.alphas, …)`, where the reference raised and the port returned, plus `explain_exception`. The Korean `Word` case looks like reference-side flakiness; tokens-a5 couldn't reproduce it. Examine these before the next attempt. The task is likely to block on resume and need a decision: fix, approve or harness bug.
+  - `helpers` and `common_testing` are pending.
+- Snapshot refreshed as `runs-notes/snapshots/pyparsing-run-2026-12-10T0247Z.tar.gz`, replacing the 00:07 one; it contains no token. To resume, follow the 00:07 entry's steps with this snapshot.
