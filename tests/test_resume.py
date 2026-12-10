@@ -166,3 +166,32 @@ def test_a_ruling_that_isnt_enough_still_gets_a_session_with_the_current_failure
     assert porter._work_task("t1") == MERGED
     assert len(porter.sessions) == 2
     assert "Diff:float differs" in porter.sessions[1][2]
+
+
+# ----------------------------------------------------------------- #284
+
+
+def test_a_test_writer_change_cut_off_by_a_restart_is_undone_on_resume(porter):
+    checks = porter.paths.checks
+    checks.mkdir(parents=True, exist_ok=True)
+    (checks / "test_a.py").write_text("def test_a(): pass\n")
+    porter._lock_checks()
+    before = porter.paths.build / "checks-before" / "strengthen"
+    before.parent.mkdir(parents=True, exist_ok=True)
+    import shutil
+    shutil.copytree(checks, before)
+    (checks / "test_new.py").write_text("def test_new(): pass\n")  # written, never vetted
+    (checks / "test_a.py").write_text("def test_a(): assert 0\n")
+    porter._restore_interrupted_checks()
+    assert sorted(p.name for p in checks.iterdir()) == ["test_a.py"]
+    assert (checks / "test_a.py").read_text() == "def test_a(): pass\n"
+
+
+def test_checks_are_left_alone_when_no_copy_matches_the_lock(porter):
+    checks = porter.paths.checks
+    checks.mkdir(parents=True, exist_ok=True)
+    (checks / "test_a.py").write_text("def test_a(): pass\n")
+    porter._lock_checks()
+    (checks / "test_a.py").write_text("changed\n")  # integrity should still catch this
+    porter._restore_interrupted_checks()
+    assert (checks / "test_a.py").read_text() == "changed\n"

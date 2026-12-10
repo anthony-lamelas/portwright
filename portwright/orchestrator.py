@@ -156,6 +156,7 @@ class Porter:
     def run(self) -> dict:
         """Run every unfinished phase. Safe to call again after any interruption."""
         self._adopt_package_root()
+        self._restore_interrupted_checks()
         for phase in PHASES:
             state = self.run_state.read()
             if phase in state["phases_done"]:
@@ -171,6 +172,27 @@ class Porter:
                 continue
             self.run_state.update(lambda d: d["phases_done"].append(phase))
         return self.run_state.read()
+
+    def _restore_interrupted_checks(self) -> None:
+        """Undo a test writer's change that a restart cut off before it was vetted.
+
+        A stage that may change the locked checks copies them to build/checks-before
+        first, and keeps the writer's change only after vetting it. A container restart
+        in between left the unvetted files in place, so integrity failed on every cycle
+        and debuggers, who can't touch the checks, were sent to fix it (#284). The copy
+        that still matches the lock is the checks as they were locked: restoring it
+        changes neither the checks nor the lock.
+        """
+        locked = self.run_state.read().get("checks_hash")
+        if not locked or not self.paths.checks.is_dir() or hash_tree(self.paths.checks) == locked:
+            return
+        snapshots = self.paths.build / "checks-before"
+        for before in sorted(snapshots.iterdir()) if snapshots.is_dir() else ():
+            if before.is_dir() and hash_tree(before) == locked:
+                shutil.rmtree(self.paths.checks)
+                shutil.copytree(before, self.paths.checks)
+                self._log(f"  restored the locked checks: a restart cut off the unvetted {before.name} change (#284)")
+                return
 
     def _adopt_package_root(self) -> None:
         """Give a port scaffolded before #120 the harness's package root, so a resumed run

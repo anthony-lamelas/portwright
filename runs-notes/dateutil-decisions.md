@@ -658,3 +658,9 @@ the patch are removed, because the last attempt merged.
 - Paused with `portwright.cli pause` at 00:07. Keepalive stopped, the 00:12 fallback check deleted; no gate containers or agent sessions left.
 - Still in harden; cleanup, performance, final_review and report have yet to run. 6 items held for the user.
 - Resume (docs/supervising-runs.md "Pause and resume"): `portwright-start-docker`, then start the run with the recorded command in runs/dateutil/control/launch.json (no `--redo`, so the merged harden work is kept), launched as before via `as-porter nohup setsid ... &`, then restart keepalive.
+
+## 00:45 UTC Dec 10: resumed at the user's request; #284
+
+- The user asked directly to resume. Restarted at 00:42; main_integrity failed with "checks changed: test_strengthen3.py" (it had also failed at 00:02 after the container restart), so I paused at once per the rule for checks/lock disagreement.
+- Cause (#284): session 112 (test_writer strengthen) was writing test_strengthen3.py when the container restarted, before the harness vetted and locked it. build/checks-before/strengthen matched the lock exactly.
+- Fix: on start the run restores the checks-before copy that matches the lock (no re-lock, no hand edit; the checks end up byte-identical to the locked ones). The strengthen stage will run again on the next harden cycle.
