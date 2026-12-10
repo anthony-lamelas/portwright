@@ -210,3 +210,17 @@ To resume: `nohup setsid as-porter /home/user/run-markdown.sh >> runs/markdown.o
 Unresolved: harness issues #139–#141 on this branch may collide with numbers other sessions use. main currently runs to #307.
 
 - 00:40 UTC Dec 10: resumed at the user's direct request with `nohup setsid as-porter /home/user/run-markdown.sh …`, then keepalive. @parent will renumber #139–#141 at the merge into main.
+
+## §22 Paused again at the user's request (about 02:45 UTC Dec 10)
+
+@parent relayed that the user wants everything stopped again. Steps:
+- Ran `as-porter .venv/bin/python -m portwright.cli pause --run-dir runs/markdown`. The run exited on SIGTERM.
+- Stopped keepalive.
+- Stopped two gate containers that were left behind: `docker stop`, no SIGKILL.
+- Deleted the 04:40 check-in.
+
+No harness processes or containers are left.
+
+Between 01:30 and 02:30 the run had waited on the subscription's 5-hour usage limit. ext_extra attempt 4 (debugger session 83) was in progress when paused. The run stands at 83 sessions, about $41.91.
+
+To resume, the same steps as §21: start docker if it's down, run `nohup setsid as-porter /home/user/run-markdown.sh >> runs/markdown.out 2>&1 < /dev/null &`, then start keepalive. Only on the user's direct word.
