@@ -179,3 +179,10 @@ On @parent's request, relaying the user, everything is stopped until further not
   3. Run `runs-notes/launch.sh NAME` for each of parse, pc_datetime, pc_format, pc_unicode, pytimeparse and pc_re. Don't pass `--redo`, so harden resumes from its saved steps.
   4. Remove `supervise.stop` and start the supervisor with all six `fix:` names.
 - **Resumed (2026-12-10 00:42 UTC):** after the user said "continue" in this session, I resumed all six runs and the supervisor with the steps above, after a ninth restart at 00:42:21. #263 worked as intended: parse, pc_format and pc_unicode logged "holdout: kept from before the restart", and pc_datetime and pytimeparse logged "fuzz: kept from before the restart". pc_re re-entered harden cycle 1.
+
+## Paused again (2026-12-10 02:41 UTC)
+
+Paused at the user's request, relayed by @parent. Don't restart until the user says so directly in this session.
+
+- A tenth container restart, at 02:41:10, had already killed the runs. I then put `supervise.stop` in place and ran `portwright.cli pause` on all six. Docker is down, and no portwright, supervisor or keepalive processes are left. The 02:45 check-in is deleted.
+- No new harden step was saved between 00:42 and 02:41: the next steps (pc_re's long differential, fuzz for the others, then mutation) take longer than the gap between restarts. The progress is the same as in the table above. To resume, follow the steps in "Paused" above.
